@@ -1,0 +1,14 @@
+# TripSphere ownership (single-author student project; paths document which
+# builder/area owns what). GitHub only honours .github/CODEOWNERS, CODEOWNERS
+# or docs/CODEOWNERS — an identical copy lives in .github/CODEOWNERS.
+# Replace @priyanshudangi011 with real reviewers if the team grows.
+* @priyanshudangi011
+/apps/web/ @priyanshudangi011
+/apps/api/ @priyanshudangi011
+/services/ @priyanshudangi011
+/packages/ @priyanshudangi011
+/infra/ @priyanshudangi011
+/.github/ @priyanshudangi011
+/docs/ @priyanshudangi011
+/tests/ @priyanshudangi011
+/docker-compose.yml @priyanshudangi011
