@@ -1,0 +1,14 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: light; }
+.dark { color-scheme: dark; }
+html { scroll-behavior: smooth; }
+body { @apply bg-sand-50 text-navy-900 antialiased dark:bg-navy-950 dark:text-navy-50; font-family: Inter, ui-sans-system, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+::selection { background: #a9e1ef; }
+:focus-visible { outline: 3px solid #3da9cd; outline-offset: 2px; border-radius: 6px; }
+input[type='date'], select { min-height: 44px; }
+::-webkit-scrollbar { height: 8px; width: 10px; }
+::-webkit-scrollbar-thumb { background: #b3cde9; border-radius: 8px; }
+.dark ::-webkit-scrollbar-thumb { background: #244e84; }
