@@ -1,0 +1,1 @@
+{"description":"Playwright journeys for TripSphere (authored, not yet executed — see README.md)","devDependencies":{"@playwright/test":"^1.49.0","typescript":"^5.7.0"},"name":"tripsphere-e2e","private":true,"scripts":{"test:e2e":"playwright test","test:e2e:ui":"playwright test --ui"},"version":"0.1.0"}

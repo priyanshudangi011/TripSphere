@@ -1,0 +1,2836 @@
+openapi: 3.0.3
+info:
+  title: TripSphere API
+  version: 1.0.0
+  description: 'Travel search, hotel inventory & reservation platform (Project 11). Source of truth: CONTRACT.md. Envelope:
+    {success,data,meta?} | {success:false,error:{code,message},meta:{requestId}}; x-request-id echoed. Dates YYYY-MM-DD property-local,
+    nights half-open [checkIn, checkOut), timestamps UTC ISO, currency INR. Idempotency-Key required on POST /holds, /reservations,
+    /payments, /reservations/{id}/cancel, /refunds (and support refund-request). Bearer JWT access token; scopes below name
+    the roles allowed per operation.'
+servers:
+- url: http://localhost:4100/api/v1
+  description: Local (CONTRACT.md)
+tags:
+- name: Ops
+- name: Auth
+- name: Discovery
+- name: Booking
+- name: Payments
+- name: Traveler
+- name: Manager
+- name: Support
+- name: Admin
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      tags:
+      - Ops
+      description: No auth. 200 while the process is up; does not check dependencies.
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Health'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': &id001
+          description: Validation error (VALIDATION_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401': &id002
+          description: Unauthenticated / token expired (UNAUTHORIZED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403': &id003
+          description: Role not allowed (FORBIDDEN)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404': &id004
+          description: Not found (NOT_FOUND)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409': &id005
+          description: 'Conflict: state transition, sold out, duplicate (CONFLICT / SOLD_OUT / INVALID_STATE)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422': &id006
+          description: 'Unprocessable: expired hold, amount mismatch (HOLD_EXPIRED / AMOUNT_MISMATCH)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429': &id007
+          description: Rate limited (RATE_LIMITED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '500': &id008
+          description: Internal error (INTERNAL_ERROR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /ready:
+    get:
+      summary: Readiness probe
+      tags:
+      - Ops
+      description: No auth. 200 only when Postgres + Redis (and pricing/search where applicable) answer; 503 otherwise.
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Health'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+        '503':
+          description: Dependency unavailable (NOT_READY)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /auth/login:
+    post:
+      summary: Log in
+      tags:
+      - Auth
+      description: 'Demo accounts (all password Demo@1234): traveler@tripsphere.demo (TRAVELER), manager@tripsphere.demo (PROPERTY_MANAGER,
+        prop-01..prop-08), support@tripsphere.demo (SUPPORT_AGENT), admin@tripsphere.demo (PLATFORM_ADMIN).'
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: traveler@tripsphere.demo
+              password: Demo@1234
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/AuthTokens'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /auth/refresh:
+    post:
+      summary: Rotate refresh token
+      tags:
+      - Auth
+      description: 'Rotating refresh tokens with reuse detection: presenting an already-rotated token revokes the whole token
+        family and returns 401 TOKEN_REUSE_DETECTED.'
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - refreshToken
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/AuthTokens'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /auth/logout:
+    post:
+      summary: Log out / revoke refresh token
+      tags:
+      - Auth
+      description: 'Idempotent: unknown/already-revoked tokens still return 200.'
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /auth/me:
+    get:
+      summary: Current user
+      tags:
+      - Auth
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/User'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /destinations:
+    get:
+      summary: List/search destinations
+      tags:
+      - Discovery
+      description: '12 seeded destinations: dest-goa Goa, dest-jaipur Jaipur, dest-udaipur Udaipur, dest-manali Manali, dest-kerala
+        Kochi (Kerala), dest-mumbai Mumbai, dest-delhi New Delhi, dest-bengaluru Bengaluru, dest-varanasi Varanasi, dest-rishikesh
+        Rishikesh, dest-pondicherry Pondicherry, dest-andaman Port Blair (Andaman).'
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Free-text match, e.g. goa
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Destination'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /properties:
+    get:
+      summary: Search properties
+      tags:
+      - Discovery
+      description: 40 seeded properties prop-01..prop-40, INR. With dates, only properties with availability for every night
+        are returned and price shown is the quoted stay total.
+      parameters:
+      - name: destination
+        in: query
+        required: false
+        schema:
+          type: string
+      - &id009
+        name: checkIn
+        in: query
+        required: false
+        schema:
+          type: string
+        description: YYYY-MM-DD, property-local. Nights are half-open [checkIn, checkOut).
+      - &id010
+        name: checkOut
+        in: query
+        required: false
+        schema:
+          type: string
+        description: YYYY-MM-DD, exclusive.
+      - name: guests
+        in: query
+        required: false
+        schema:
+          type: integer
+      - name: rooms
+        in: query
+        required: false
+        schema:
+          type: integer
+      - name: minPrice
+        in: query
+        required: false
+        schema:
+          type: number
+      - name: maxPrice
+        in: query
+        required: false
+        schema:
+          type: number
+      - name: type
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: amenities
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Comma-separated
+      - name: stars
+        in: query
+        required: false
+        schema:
+          type: integer
+      - name: minRating
+        in: query
+        required: false
+        schema:
+          type: number
+      - name: cancellation
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - price_asc
+          - price_desc
+          - rating
+          - relevance
+      - &id011
+        name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+      - &id012
+        name: pageSize
+        in: query
+        required: false
+        schema:
+          type: integer
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PropertySummary'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /properties/{id}:
+    get:
+      summary: Property detail
+      tags:
+      - Discovery
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - *id009
+      - *id010
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/PropertyDetail'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /properties/{id}/availability:
+    get:
+      summary: Per-night availability
+      tags:
+      - Discovery
+      description: 'One row per night in [checkIn, checkOut) per room type: total, held, booked, available, nightly rate.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: checkIn
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: checkOut
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NightAvailability'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /quotes:
+    post:
+      summary: Price a stay (no inventory held)
+      tags:
+      - Booking
+      description: 'Pricing v1: weekend +15%, seasonal Dec/Jan +25% & Apr-Jun +10%, occupancy>70% +12%, extra guest >2 +INR
+        800/night, promo TRIP10 = 10% off capped INR 3000, GST 12% on rooms, service fee 5%. Money is INR with 2dp (paise-safe).
+        A quote does NOT reserve inventory; re-priced at hold time.'
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuoteRequest'
+            example:
+              propertyId: prop-01
+              roomTypeId: rt-prop-01-deluxe
+              checkIn: '2026-12-24'
+              checkOut: '2026-12-27'
+              guests: 2
+              rooms: 1
+              promoCode: TRIP10
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Quote'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /holds:
+    post:
+      summary: Place a time-boxed inventory hold
+      tags:
+      - Booking
+      description: 'State: (none) -> HELD, expires after HOLD_TTL_SECONDS (default 600) -> EXPIRED releasing inventory. Concurrent
+        holds for the last room: exactly one wins, others get 409 SOLD_OUT (DB exclusion constraint on room type + daterange,
+        half-open). Idempotency-Key required.'
+      security:
+      - bearerAuth:
+        - TRAVELER
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: Client-generated UUID. Replaying the same key+body returns the original result instead of creating a
+          duplicate; same key with a different body returns 409 IDEMPOTENCY_CONFLICT.
+        schema:
+          type: string
+          format: uuid
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HoldRequest'
+            example:
+              propertyId: prop-01
+              roomTypeId: rt-prop-01-deluxe
+              checkIn: '2026-12-24'
+              checkOut: '2026-12-27'
+              guests: 2
+              rooms: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Hold'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /reservations:
+    post:
+      summary: Create reservation from a hold
+      tags:
+      - Booking
+      description: 'State: HELD -> reservation PENDING_PAYMENT. Expired/consumed hold returns 422 HOLD_EXPIRED / 409 INVALID_STATE.
+        Idempotency-Key required.'
+      security:
+      - bearerAuth:
+        - TRAVELER
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: Client-generated UUID. Replaying the same key+body returns the original result instead of creating a
+          duplicate; same key with a different body returns 409 IDEMPOTENCY_CONFLICT.
+        schema:
+          type: string
+          format: uuid
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReservationRequest'
+            example:
+              holdId: hold_123
+              guest:
+                name: Aarav Mehta
+                email: traveler@tripsphere.demo
+                phone: +91-9000000000
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Reservation'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /payments:
+    post:
+      summary: Pay for a reservation (sandbox)
+      tags:
+      - Payments
+      description: 'Sandbox only, no real money. simulate=success: payment SUCCEEDED and reservation PENDING_PAYMENT -> CONFIRMED.
+        simulate=failure: payment FAILED, reservation stays PENDING_PAYMENT (retry allowed until hold/payment window lapses).
+        Idempotency-Key required; replay never double-charges.'
+      security:
+      - bearerAuth:
+        - TRAVELER
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: Client-generated UUID. Replaying the same key+body returns the original result instead of creating a
+          duplicate; same key with a different body returns 409 IDEMPOTENCY_CONFLICT.
+        schema:
+          type: string
+          format: uuid
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentRequest'
+            example:
+              reservationId: res_123
+              method: sandbox_card
+              simulate: success
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Payment'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /payments/webhook:
+    post:
+      summary: Sandbox provider webhook
+      tags:
+      - Payments
+      description: No bearer auth; header x-sandbox-signature = HMAC-SHA256 hex of the raw body with SANDBOX_WEBHOOK_SECRET.
+        Deduplicated by eventId (replays return 200, no side effects). Amount/currency mismatch vs the reservation returns
+        422 AMOUNT_MISMATCH and flags the payment for support review instead of confirming.
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEvent'
+            example:
+              providerRef: pay_123
+              eventId: evt_123
+              status: SUCCEEDED
+              amount: '12345.00'
+              currency: INR
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401':
+          description: Bad/missing HMAC signature (INVALID_SIGNATURE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /reservations/{id}/cancel:
+    post:
+      summary: Cancel a reservation
+      tags:
+      - Booking
+      description: 'Owner, support or admin. State: CONFIRMED/PENDING_PAYMENT -> CANCELLED; already-cancelled is an idempotent
+        no-op returning the original cancellation. Fee on room total: >7d before check-in free, 3-7d 25%, 1-3d 50%, <1d 100%;
+        taxes refunded proportionally. Inventory is released for every night. Idempotency-Key required.'
+      security:
+      - bearerAuth:
+        - TRAVELER
+        - SUPPORT_AGENT
+        - PLATFORM_ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: Client-generated UUID. Replaying the same key+body returns the original result instead of creating a
+          duplicate; same key with a different body returns 409 IDEMPOTENCY_CONFLICT.
+        schema:
+          type: string
+          format: uuid
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Cancellation'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /refunds:
+    post:
+      summary: Issue refund (support/admin)
+      tags:
+      - Payments
+      description: 'Idempotent: a second call for the same reservation returns the existing refund, never a second payout.
+        State: refund PENDING -> SUCCEEDED/FAILED (worker retries FAILED).'
+      security:
+      - bearerAuth:
+        - SUPPORT_AGENT
+        - PLATFORM_ADMIN
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: Client-generated UUID. Replaying the same key+body returns the original result instead of creating a
+          duplicate; same key with a different body returns 409 IDEMPOTENCY_CONFLICT.
+        schema:
+          type: string
+          format: uuid
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - reservationId
+              properties:
+                reservationId:
+                  type: string
+            example:
+              reservationId: res_123
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Refund'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /reservations/mine:
+    get:
+      summary: My reservations
+      tags:
+      - Booking
+      security:
+      - bearerAuth:
+        - TRAVELER
+      parameters:
+      - *id011
+      - *id012
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Reservation'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /reservations/{id}:
+    get:
+      summary: Reservation detail
+      tags:
+      - Booking
+      description: Owner, assigned-property manager, support or admin. Support view masks guest email/phone.
+      security:
+      - bearerAuth:
+        - TRAVELER
+        - PROPERTY_MANAGER
+        - SUPPORT_AGENT
+        - PLATFORM_ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Reservation'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /itinerary/mine:
+    get:
+      summary: My itinerary (upcoming confirmed stays)
+      tags:
+      - Booking
+      security:
+      - bearerAuth:
+        - TRAVELER
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Reservation'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /wishlist/{propertyId}:
+    post:
+      summary: Add property to wishlist
+      tags:
+      - Traveler
+      description: Idempotent add.
+      security:
+      - bearerAuth:
+        - TRAVELER
+      parameters:
+      - name: propertyId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /wishlist:
+    get:
+      summary: My wishlist
+      tags:
+      - Traveler
+      security:
+      - bearerAuth:
+        - TRAVELER
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PropertySummary'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /notifications:
+    get:
+      summary: My notifications
+      tags:
+      - Traveler
+      parameters:
+      - *id011
+      - *id012
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Notification'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /manager/dashboard:
+    get:
+      summary: Manager dashboard aggregates
+      tags:
+      - Manager
+      description: 'Scoped to assigned properties (demo manager: prop-01..prop-08).'
+      security:
+      - bearerAuth:
+        - PROPERTY_MANAGER
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    additionalProperties: true
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /manager/properties:
+    get:
+      summary: My assigned properties
+      tags:
+      - Manager
+      security:
+      - bearerAuth:
+        - PROPERTY_MANAGER
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PropertySummary'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /manager/inventory:
+    get:
+      summary: Inventory calendar
+      tags:
+      - Manager
+      security:
+      - bearerAuth:
+        - PROPERTY_MANAGER
+      parameters:
+      - name: propertyId
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: from
+        in: query
+        required: true
+        schema:
+          type: string
+        description: YYYY-MM-DD
+      - name: to
+        in: query
+        required: true
+        schema:
+          type: string
+        description: YYYY-MM-DD
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NightAvailability'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+    patch:
+      summary: Update one night's availability/rate
+      tags:
+      - Manager
+      description: Cannot reduce available below already held+booked for that night (409 CONFLICT). Every change is audit-logged.
+      security:
+      - bearerAuth:
+        - PROPERTY_MANAGER
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - propertyId
+              - roomTypeId
+              - date
+              properties:
+                propertyId:
+                  type: string
+                roomTypeId:
+                  type: string
+                date:
+                  type: string
+                  format: date
+                available:
+                  type: integer
+                  minimum: 0
+                rate:
+                  type: string
+                  example: '4500.00'
+            example:
+              propertyId: prop-01
+              roomTypeId: rt-prop-01-deluxe
+              date: '2026-12-24'
+              available: 3
+              rate: '4500.00'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /manager/rate-plans:
+    get:
+      summary: List rate plans
+      tags:
+      - Manager
+      security:
+      - bearerAuth:
+        - PROPERTY_MANAGER
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RatePlan'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+    post:
+      summary: Create rate plan
+      tags:
+      - Manager
+      security:
+      - bearerAuth:
+        - PROPERTY_MANAGER
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RatePlan'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/RatePlan'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /manager/bookings:
+    get:
+      summary: Bookings for my properties
+      tags:
+      - Manager
+      security:
+      - bearerAuth:
+        - PROPERTY_MANAGER
+      parameters:
+      - *id011
+      - *id012
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Reservation'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /manager/bookings/{id}/check-in:
+    post:
+      summary: Guest check-in
+      tags:
+      - Manager
+      description: 'State: CONFIRMED -> CHECKED_IN (only on/after check-in date); any other transition returns 409 INVALID_STATE.'
+      security:
+      - bearerAuth:
+        - PROPERTY_MANAGER
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Reservation'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /manager/bookings/{id}/check-out:
+    post:
+      summary: Guest check-out
+      tags:
+      - Manager
+      description: 'State: CHECKED_IN -> CHECKED_OUT; any other transition returns 409 INVALID_STATE.'
+      security:
+      - bearerAuth:
+        - PROPERTY_MANAGER
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Reservation'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /support/reservations:
+    get:
+      summary: Search reservations (masked PII)
+      tags:
+      - Support
+      security:
+      - bearerAuth:
+        - SUPPORT_AGENT
+        - PLATFORM_ADMIN
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Reference, guest name/email, property
+      - *id011
+      - *id012
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Reservation'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /support/cases:
+    get:
+      summary: List support cases
+      tags:
+      - Support
+      security:
+      - bearerAuth:
+        - SUPPORT_AGENT
+        - PLATFORM_ADMIN
+      parameters:
+      - *id011
+      - *id012
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SupportCase'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+    post:
+      summary: Open support case
+      tags:
+      - Support
+      security:
+      - bearerAuth:
+        - SUPPORT_AGENT
+        - PLATFORM_ADMIN
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - subject
+              properties:
+                reservationId:
+                  type: string
+                subject:
+                  type: string
+                description:
+                  type: string
+                priority:
+                  type: string
+                  enum:
+                  - LOW
+                  - MEDIUM
+                  - HIGH
+                  - URGENT
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/SupportCase'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /support/cases/{id}:
+    patch:
+      summary: Update support case
+      tags:
+      - Support
+      security:
+      - bearerAuth:
+        - SUPPORT_AGENT
+        - PLATFORM_ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - OPEN
+                  - IN_PROGRESS
+                  - RESOLVED
+                  - CLOSED
+                assigneeId:
+                  type: string
+                note:
+                  type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/SupportCase'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /support/reservations/{id}/refund-request:
+    post:
+      summary: Request refund for a reservation
+      tags:
+      - Support
+      description: Creates/returns the idempotent refund for the reservation (same semantics as POST /refunds).
+      security:
+      - bearerAuth:
+        - SUPPORT_AGENT
+        - PLATFORM_ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: Client-generated UUID. Replaying the same key+body returns the original result instead of creating a
+          duplicate; same key with a different body returns 409 IDEMPOTENCY_CONFLICT.
+        schema:
+          type: string
+          format: uuid
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Refund'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /support/audit:
+    get:
+      summary: Support-visible audit trail
+      tags:
+      - Support
+      security:
+      - bearerAuth:
+        - SUPPORT_AGENT
+        - PLATFORM_ADMIN
+      parameters:
+      - *id011
+      - *id012
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEntry'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /admin/metrics:
+    get:
+      summary: Platform metrics
+      tags:
+      - Admin
+      description: Bookings, revenue (INR), occupancy, cancellation/refund rates. Computed from DB, not fabricated.
+      security:
+      - bearerAuth:
+        - PLATFORM_ADMIN
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    additionalProperties: true
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /admin/users:
+    get:
+      summary: List users
+      tags:
+      - Admin
+      security:
+      - bearerAuth:
+        - PLATFORM_ADMIN
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+      - *id011
+      - *id012
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /admin/users/{id}/role:
+    patch:
+      summary: Change a user's role
+      tags:
+      - Admin
+      description: Audit-logged. Admins cannot demote themselves (409 INVALID_STATE).
+      security:
+      - bearerAuth:
+        - PLATFORM_ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - role
+              properties:
+                role:
+                  $ref: '#/components/schemas/Role'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /admin/properties:
+    get:
+      summary: All properties incl. approval state
+      tags:
+      - Admin
+      security:
+      - bearerAuth:
+        - PLATFORM_ADMIN
+      parameters:
+      - *id011
+      - *id012
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PropertySummary'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /admin/properties/{id}/approval:
+    patch:
+      summary: Approve/suspend a property
+      tags:
+      - Admin
+      description: Suspended properties disappear from search; existing confirmed reservations are untouched. Audit-logged.
+      security:
+      - bearerAuth:
+        - PLATFORM_ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - status
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - APPROVED
+                  - PENDING
+                  - SUSPENDED
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /admin/audit:
+    get:
+      summary: Full audit log
+      tags:
+      - Admin
+      security:
+      - bearerAuth:
+        - PLATFORM_ADMIN
+      parameters:
+      - *id011
+      - *id012
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEntry'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /admin/jobs:
+    get:
+      summary: Background job queues (BullMQ)
+      tags:
+      - Admin
+      description: 'Hold-expiry, notification and refund-retry queues: waiting/active/failed counts.'
+      security:
+      - bearerAuth:
+        - PLATFORM_ADMIN
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+  /admin/integrations:
+    get:
+      summary: Integration health (pricing/search/sandbox payments)
+      tags:
+      - Admin
+      security:
+      - bearerAuth:
+        - PLATFORM_ADMIN
+      parameters:
+      - name: x-request-id
+        in: header
+        required: false
+        description: Optional correlation id; echoed in response header and meta.requestId.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '500': *id008
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token from POST /auth/login. Scopes = allowed roles (TRAVELER, PROPERTY_MANAGER, SUPPORT_AGENT,
+        PLATFORM_ADMIN). Empty scope list = any authenticated role.
+  schemas:
+    Meta:
+      type: object
+      properties:
+        requestId:
+          type: string
+        page:
+          type: integer
+        total:
+          type: integer
+    ErrorEnvelope:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              example: SOLD_OUT
+              description: 'Machine code: VALIDATION_ERROR, UNAUTHORIZED, TOKEN_REUSE_DETECTED, FORBIDDEN, NOT_FOUND, CONFLICT,
+                SOLD_OUT, INVALID_STATE, HOLD_EXPIRED, AMOUNT_MISMATCH, INVALID_SIGNATURE, IDEMPOTENCY_CONFLICT, RATE_LIMITED,
+                NOT_READY, INTERNAL_ERROR'
+            message:
+              type: string
+        meta:
+          $ref: '#/components/schemas/Meta'
+    Role:
+      type: string
+      enum:
+      - TRAVELER
+      - PROPERTY_MANAGER
+      - SUPPORT_AGENT
+      - PLATFORM_ADMIN
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+          example: Aarav Mehta
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/Role'
+    LoginRequest:
+      type: object
+      required:
+      - email
+      - password
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+    AuthTokens:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        user:
+          $ref: '#/components/schemas/User'
+    Health:
+      type: object
+      properties:
+        status:
+          type: string
+          example: ok
+        checks:
+          type: object
+          additionalProperties:
+            type: string
+    Destination:
+      type: object
+      properties:
+        id:
+          type: string
+          example: dest-goa
+        name:
+          type: string
+          example: Goa
+        propertyCount:
+          type: integer
+    PropertySummary:
+      type: object
+      properties:
+        id:
+          type: string
+          example: prop-01
+        name:
+          type: string
+        destinationId:
+          type: string
+        type:
+          type: string
+        stars:
+          type: integer
+        rating:
+          type: number
+        amenities:
+          type: array
+          items:
+            type: string
+        currency:
+          type: string
+          example: INR
+        fromNightlyRate: &id013
+          type: string
+          pattern: ^-?\d+\.\d{2}$
+          example: '12345.00'
+          description: INR amount as 2dp string (paise-safe). Numbers with 2dp are also accepted where noted in CONTRACT.md.
+        stayTotal: *id013
+    PropertyDetail:
+      allOf:
+      - $ref: '#/components/schemas/PropertySummary'
+      - type: object
+        properties:
+          description:
+            type: string
+          roomTypes:
+            type: array
+            items:
+              $ref: '#/components/schemas/RoomType'
+          cancellationPolicy:
+            type: string
+    RoomType:
+      type: object
+      properties:
+        id:
+          type: string
+          example: rt-prop-01-deluxe
+        name:
+          type: string
+          example: Deluxe
+        maxGuests:
+          type: integer
+        baseNightlyRate: *id013
+    NightAvailability:
+      type: object
+      properties:
+        date:
+          type: string
+          format: date
+        roomTypeId:
+          type: string
+        total:
+          type: integer
+        held:
+          type: integer
+        booked:
+          type: integer
+        available:
+          type: integer
+        nightlyRate: *id013
+    QuoteRequest:
+      type: object
+      required:
+      - propertyId
+      - roomTypeId
+      - checkIn
+      - checkOut
+      - guests
+      - rooms
+      properties:
+        propertyId:
+          type: string
+        roomTypeId:
+          type: string
+        checkIn:
+          type: string
+          format: date
+        checkOut:
+          type: string
+          format: date
+        guests:
+          type: integer
+          minimum: 1
+        rooms:
+          type: integer
+          minimum: 1
+        promoCode:
+          type: string
+          example: TRIP10
+    Quote:
+      type: object
+      properties:
+        propertyId:
+          type: string
+        roomTypeId:
+          type: string
+        nights:
+          type: integer
+        nightlyBreakdown:
+          type: array
+          items:
+            type: object
+            properties:
+              date:
+                type: string
+                format: date
+              rate: *id013
+              adjustments:
+                type: array
+                items:
+                  type: string
+        roomTotal: *id013
+        discount: *id013
+        taxes: *id013
+        serviceFee: *id013
+        total: *id013
+        currency:
+          type: string
+          example: INR
+    HoldRequest:
+      type: object
+      required:
+      - propertyId
+      - roomTypeId
+      - checkIn
+      - checkOut
+      - guests
+      - rooms
+      properties:
+        propertyId:
+          type: string
+        roomTypeId:
+          type: string
+        checkIn:
+          type: string
+          format: date
+        checkOut:
+          type: string
+          format: date
+        guests:
+          type: integer
+        rooms:
+          type: integer
+    Hold:
+      type: object
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+          - HELD
+          - CONSUMED
+          - EXPIRED
+          - RELEASED
+        expiresAt:
+          type: string
+          format: date-time
+        quote:
+          $ref: '#/components/schemas/Quote'
+    ReservationRequest:
+      type: object
+      required:
+      - holdId
+      - guest
+      properties:
+        holdId:
+          type: string
+        guest:
+          type: object
+          required:
+          - name
+          - email
+          - phone
+          properties:
+            name:
+              type: string
+            email:
+              type: string
+              format: email
+            phone:
+              type: string
+    Reservation:
+      type: object
+      properties:
+        id:
+          type: string
+        reference:
+          type: string
+          example: TS-2026-000123
+        status:
+          type: string
+          enum:
+          - PENDING_PAYMENT
+          - CONFIRMED
+          - CHECKED_IN
+          - CHECKED_OUT
+          - CANCELLED
+          - EXPIRED
+        propertyId:
+          type: string
+        roomTypeId:
+          type: string
+        checkIn:
+          type: string
+          format: date
+        checkOut:
+          type: string
+          format: date
+        guests:
+          type: integer
+        rooms:
+          type: integer
+        total: *id013
+        currency:
+          type: string
+          example: INR
+        guest:
+          type: object
+          additionalProperties: true
+          description: Masked (email/phone) in support views.
+        createdAt:
+          type: string
+          format: date-time
+    PaymentRequest:
+      type: object
+      required:
+      - reservationId
+      - method
+      - simulate
+      properties:
+        reservationId:
+          type: string
+        method:
+          type: string
+          enum:
+          - sandbox_card
+        simulate:
+          type: string
+          enum:
+          - success
+          - failure
+    Payment:
+      type: object
+      properties:
+        id:
+          type: string
+        reservationId:
+          type: string
+        status:
+          type: string
+          enum:
+          - PENDING
+          - SUCCEEDED
+          - FAILED
+          - REFUNDED
+        amount: *id013
+        currency:
+          type: string
+          example: INR
+        providerRef:
+          type: string
+    WebhookEvent:
+      type: object
+      required:
+      - providerRef
+      - eventId
+      - status
+      - amount
+      - currency
+      properties:
+        providerRef:
+          type: string
+        eventId:
+          type: string
+        status:
+          type: string
+          enum:
+          - SUCCEEDED
+          - FAILED
+        amount: *id013
+        currency:
+          type: string
+          example: INR
+    Cancellation:
+      type: object
+      properties:
+        reservationId:
+          type: string
+        status:
+          type: string
+          example: CANCELLED
+        cancellationFee: *id013
+        refundAmount: *id013
+        refund:
+          $ref: '#/components/schemas/Refund'
+    Refund:
+      type: object
+      properties:
+        id:
+          type: string
+        reservationId:
+          type: string
+        status:
+          type: string
+          enum:
+          - PENDING
+          - SUCCEEDED
+          - FAILED
+        amount: *id013
+        currency:
+          type: string
+          example: INR
+    Notification:
+      type: object
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+        message:
+          type: string
+        read:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+    RatePlan:
+      type: object
+      properties:
+        id:
+          type: string
+        propertyId:
+          type: string
+        roomTypeId:
+          type: string
+        name:
+          type: string
+        nightlyRate: *id013
+        cancellation:
+          type: string
+          enum:
+          - FREE
+          - PARTIAL
+          - NON_REFUNDABLE
+    SupportCase:
+      type: object
+      properties:
+        id:
+          type: string
+        reservationId:
+          type: string
+        subject:
+          type: string
+        status:
+          type: string
+          enum:
+          - OPEN
+          - IN_PROGRESS
+          - RESOLVED
+          - CLOSED
+        priority:
+          type: string
+          enum:
+          - LOW
+          - MEDIUM
+          - HIGH
+          - URGENT
+        assigneeId:
+          type: string
+    AuditEntry:
+      type: object
+      properties:
+        id:
+          type: string
+        actorId:
+          type: string
+        actorRole:
+          $ref: '#/components/schemas/Role'
+        action:
+          type: string
+        entity:
+          type: string
+        entityId:
+          type: string
+        requestId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time

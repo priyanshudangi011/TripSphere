@@ -1,0 +1,280 @@
+# TripSphere CI — authored, NOT yet executed: no GitHub remote/auth existed in
+# the authoring VM. First run happens after the user pushes to
+# github.com/priyanshudangi011/tripsphere. Expect path/script mismatches on
+# the first run to be fixed against the other builders' final layouts.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      run_e2e:
+        description: "Run Playwright E2E (needs browsers + full stack)"
+        type: boolean
+        default: false
+      deploy_staging:
+        description: "Request staging deploy (environment approval required)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "20"
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  lint-typecheck:
+    name: Lint & typecheck (JS/TS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: "**/package-lock.json"
+      - name: Install (root workspaces if present, else per-app)
+        run: |
+          if [ -f package-lock.json ]; then npm ci;
+          elif [ -f package.json ]; then npm install --no-audit --no-fund;
+          else
+            for d in apps/web apps/api packages/shared packages/database; do
+              [ -f "$d/package.json" ] && (cd "$d" && npm install --no-audit --no-fund)
+            done
+          fi
+      - name: Lint + typecheck wherever the scripts exist
+        run: |
+          fail=0
+          for d in . apps/web apps/api packages/shared packages/database; do
+            [ -f "$d/package.json" ] || continue
+            for s in lint typecheck; do
+              if node -e "process.exit(require('./$d/package.json').scripts?.['$s']?0:1)"; then
+                echo "== $d: npm run $s"; (cd "$d" && npm run "$s") || fail=1
+              else echo "== $d: no '$s' script (skipped, must be added before final submission)"; fi
+            done
+          done
+          exit $fail
+
+  web:
+    name: Web tests & build
+    runs-on: ubuntu-latest
+    needs: lint-typecheck
+    defaults: { run: { working-directory: apps/web } }
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:4100/api/v1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: apps/web/package-lock.json }
+      - run: if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+      - name: Unit/component tests (if defined)
+        run: |
+          if node -e "process.exit(require('./package.json').scripts?.test?0:1)"; then npm test -- --ci; else echo "No web test script yet"; fi
+      - run: npm run build
+
+  api:
+    name: API tests (Postgres + Redis services)
+    runs-on: ubuntu-latest
+    needs: lint-typecheck
+    defaults: { run: { working-directory: apps/api } }
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: tripsphere_test
+          POSTGRES_USER: tripsphere
+          POSTGRES_PASSWORD: tripsphere_ci_only
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tripsphere -d tripsphere_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6380:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://tripsphere:tripsphere_ci_only@localhost:5433/tripsphere_test?schema=public
+      REDIS_URL: redis://localhost:6380/0
+      JWT_ACCESS_SECRET: ci-only-access-secret
+      JWT_REFRESH_SECRET: ci-only-refresh-secret
+      SANDBOX_WEBHOOK_SECRET: ci-only-webhook-secret
+      HOLD_TTL_SECONDS: "600"
+      PRICING_SERVICE_URL: http://localhost:5401
+      SEARCH_SERVICE_URL: http://localhost:5402
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: apps/api/package-lock.json }
+      - run: if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+      - name: Enable btree_gist (exclusion constraint for double-booking guard)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+          PGPASSWORD=tripsphere_ci_only psql -h localhost -p 5433 -U tripsphere -d tripsphere_test \
+            -c "CREATE EXTENSION IF NOT EXISTS btree_gist;" \
+            -c "CREATE EXTENSION IF NOT EXISTS pgcrypto;" \
+            -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;"
+      - name: Prisma generate + migrate (if schema present)
+        run: |
+          if ls ../../packages/database/prisma/schema.prisma prisma/schema.prisma >/dev/null 2>&1; then
+            npx prisma generate || true
+            npx prisma migrate deploy || npx prisma db push
+          else echo "No Prisma schema found yet — migration step skipped"; fi
+      - name: API tests incl. concurrency (parallel holds on last room)
+        run: npm test -- --ci
+
+  python:
+    name: Python tests (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [pricing, search]
+    defaults: { run: { working-directory: "services/${{ matrix.service }}" } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}", cache: pip }
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          [ -f requirements.txt ] && pip install -r requirements.txt
+          [ -f requirements-dev.txt ] && pip install -r requirements-dev.txt
+          pip install pytest httpx
+      - run: python -m pytest -q
+
+  migrations:
+    name: Migration verification (fresh DB)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_DB: tripsphere_migrate, POSTGRES_USER: tripsphere, POSTGRES_PASSWORD: tripsphere_ci_only }
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tripsphere -d tripsphere_migrate"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://tripsphere:tripsphere_ci_only@localhost:5433/tripsphere_migrate?schema=public
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - name: Apply all migrations from scratch, then check status
+        run: |
+          SCHEMA=$(ls packages/database/prisma/schema.prisma apps/api/prisma/schema.prisma 2>/dev/null | head -1)
+          if [ -z "$SCHEMA" ]; then echo "::warning::No Prisma schema yet — migration verification pending API/database builder"; exit 0; fi
+          DIR=$(dirname "$(dirname "$SCHEMA")")
+          (cd "$DIR" && npm install --no-audit --no-fund prisma @prisma/client || true)
+          npx --prefix "$DIR" prisma migrate deploy --schema "$SCHEMA"
+          npx --prefix "$DIR" prisma migrate status --schema "$SCHEMA"
+
+  docker-build:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: web, dockerfile: apps/web/Dockerfile }
+          - { name: api, dockerfile: apps/api/Dockerfile }
+          - { name: pricing, dockerfile: services/pricing/Dockerfile }
+          - { name: search, dockerfile: services/search/Dockerfile }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.name }} (skips with warning until Dockerfile lands)
+        run: |
+          if [ ! -f "${{ matrix.dockerfile }}" ]; then
+            echo "::warning::${{ matrix.dockerfile }} missing — owned by another builder, not yet landed"
+            exit 0
+          fi
+          docker build -f "${{ matrix.dockerfile }}" -t "tripsphere/${{ matrix.name }}:ci" .
+      - name: Validate compose file syntax
+        if: matrix.name == 'web'
+        run: docker compose config --quiet
+
+  security-scan:
+    name: Dependency / security scan (non-blocking report)
+    runs-on: ubuntu-latest
+    # Non-blocking by design for a student project: findings are surfaced in
+    # the log for triage, they do not gate merges. Revisit before any real
+    # deployment — high/critical should become blocking then.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - name: npm audit (each JS package)
+        run: |
+          for d in apps/web apps/api packages/shared packages/database; do
+            [ -f "$d/package.json" ] || continue
+            echo "== $d"; (cd "$d" && npm audit --audit-level=high || true)
+          done
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}" }
+      - name: pip-audit (each Python service)
+        run: |
+          pip install pip-audit
+          for s in pricing search; do
+            [ -f "services/$s/requirements.txt" ] && pip-audit -r "services/$s/requirements.txt" || echo "no requirements for $s yet"
+          done
+
+  e2e-playwright:
+    name: Playwright E2E (manual)
+    runs-on: ubuntu-latest
+    # Manual-only + continue-on-error, honestly: the journeys in tests/e2e are
+    # authored against http://localhost:3100 but have never been executed
+    # (no browser download in the authoring VM). Enable on PRs only after a
+    # first green manual run with the full compose stack up.
+    if: github.event_name == 'workflow_dispatch' && inputs.run_e2e
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - name: Start stack
+        run: docker compose up --build -d && sleep 20 && docker compose ps
+      - name: Install Playwright + Chromium
+        working-directory: tests
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Run journeys
+        working-directory: tests
+        env: { BASE_URL: http://localhost:3100 }
+        run: npx playwright test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: playwright-report, path: tests/playwright-report, retention-days: 7 }
+
+  staging:
+    name: Staging deploy (approval-gated)
+    runs-on: ubuntu-latest
+    needs: [web, api, python, docker-build]
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_staging
+    # Approval gate: create a GitHub Environment named "staging" with
+    # "Required reviewers" in repo Settings → Environments. That protection
+    # rule lives in GitHub settings, NOT in this repo, and has not been
+    # configured yet (no GitHub auth in the authoring VM) — so this job is a
+    # documented placeholder, not a working deploy. See docs/DEPLOYMENT.md.
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Placeholder — wire to the chosen ₹0 host once accounts exist
+        run: |
+          echo "Staging deploy is NOT wired yet."
+          echo "Blockers: GitHub repo + hosting account + environment protection must be created by the user."
+          echo "Plan: docs/DEPLOYMENT.md"
+          exit 1

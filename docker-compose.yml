@@ -1,0 +1,218 @@
+# TripSphere local stack — authored, NOT executed in the authoring VM (no Docker there).
+# Ports per CONTRACT.md: web 3100, api 4100, pricing 5401, search 5402,
+# postgres 5433->5432, redis 6380->6379.
+# Dockerfiles are owned by other builders: apps/web/Dockerfile, apps/api/Dockerfile,
+# services/pricing/Dockerfile, services/search/Dockerfile.
+# NOTE (check time 2026-12-20): none of those Dockerfiles existed yet when this
+# file was authored; compose build will fail until those builders land them.
+name: tripsphere
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        # Baked into the browser bundle at build time; must be reachable from
+        # the evaluator's browser, hence localhost (not the compose DNS name).
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4100/api/v1}
+    image: tripsphere/web:local
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: "3100"
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4100/api/v1}
+      # Server-side (SSR) calls stay inside the compose network.
+      API_INTERNAL_URL: http://api:4100/api/v1
+    ports:
+      - "${WEB_PORT:-3100}:3100"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [edge]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3100/ >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging: *default-logging
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: tripsphere/api:local
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: "4100"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-tripsphere}:${POSTGRES_PASSWORD:-tripsphere_dev_only}@postgres:5432/${POSTGRES_DB:-tripsphere}?schema=public
+      REDIS_URL: redis://redis:6379/0
+      PRICING_SERVICE_URL: http://pricing:5401
+      SEARCH_SERVICE_URL: http://search:5402
+      # Dev-only defaults. Override every secret outside local development.
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev-only-access-secret-change-me}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev-only-refresh-secret-change-me}
+      JWT_ACCESS_TTL_SECONDS: ${JWT_ACCESS_TTL_SECONDS:-900}
+      JWT_REFRESH_TTL_SECONDS: ${JWT_REFRESH_TTL_SECONDS:-604800}
+      SANDBOX_WEBHOOK_SECRET: ${SANDBOX_WEBHOOK_SECRET:-dev-only-webhook-secret-change-me}
+      HOLD_TTL_SECONDS: ${HOLD_TTL_SECONDS:-600}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3100}
+    ports:
+      - "${API_PORT:-4100}:4100"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      pricing:
+        condition: service_healthy
+      search:
+        condition: service_healthy
+    networks: [edge, app, data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4100/api/v1/health >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    logging: *default-logging
+
+  worker:
+    # BullMQ worker reuses the API image; the API builder must expose a
+    # `worker` npm script (hold expiry, notifications, refund retries).
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: tripsphere/api:local
+    command: ["npm", "run", "worker"]
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-tripsphere}:${POSTGRES_PASSWORD:-tripsphere_dev_only}@postgres:5432/${POSTGRES_DB:-tripsphere}?schema=public
+      REDIS_URL: redis://redis:6379/0
+      HOLD_TTL_SECONDS: ${HOLD_TTL_SECONDS:-600}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [app, data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f worker >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging: *default-logging
+
+  pricing:
+    build:
+      context: ./services/pricing
+      dockerfile: Dockerfile
+    image: tripsphere/pricing:local
+    environment:
+      PORT: "5401"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${PRICING_PORT:-5401}:5401"
+    networks: [app]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5401/health',timeout=3).status==200 else 1)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    logging: *default-logging
+
+  search:
+    build:
+      context: ./services/search
+      dockerfile: Dockerfile
+    image: tripsphere/search:local
+    environment:
+      PORT: "5402"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-tripsphere}:${POSTGRES_PASSWORD:-tripsphere_dev_only}@postgres:5432/${POSTGRES_DB:-tripsphere}
+      REDIS_URL: redis://redis:6379/1
+    ports:
+      - "${SEARCH_PORT:-5402}:5402"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [app, data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5402/health',timeout=3).status==200 else 1)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    logging: *default-logging
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tripsphere}
+      POSTGRES_USER: ${POSTGRES_USER:-tripsphere}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tripsphere_dev_only}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Runs only on first initialisation of an empty data volume.
+      - ./infra/docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks: [data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    logging: *default-logging
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6380}:6379"
+    volumes:
+      - redisdata:/data
+    networks: [data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    logging: *default-logging
+
+networks:
+  # Browser-facing tier: only web + api.
+  edge:
+    driver: bridge
+  # Internal service-to-service tier (pricing/search/worker/api).
+  app:
+    driver: bridge
+  # Data tier: no route to the outside world.
+  data:
+    driver: bridge
+    internal: true
+
+volumes:
+  pgdata:
+    name: tripsphere_pgdata
+  redisdata:
+    name: tripsphere_redisdata

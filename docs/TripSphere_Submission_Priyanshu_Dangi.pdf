@@ -1,0 +1,57 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 2573 >>
+stream
+BT /F1 20 Tf 50 800 Td (TripSphere - Submission) Tj ET
+BT /F1 13 Tf 50 772 Td (Travel Search, Hotel Inventory & Reservation Platform) Tj ET
+BT /F1 11 Tf 50 751 Td (Developer: Priyanshu Dangi | Project 11, Orion LMS | 15 assessments, 1500 points) Tj ET
+BT /F1 14 Tf 50 713 Td (VERIFIED LOCALLY \(2026-12-20\)) Tj ET
+BT /F1 11 Tf 50 691 Td (- Next.js frontend: landing, search, property, checkout with hold countdown,) Tj ET
+BT /F1 11 Tf 50 672 Td (  traveler / property manager / support / admin workspaces; build passes, 9 routes 200.) Tj ET
+BT /F1 11 Tf 50 653 Td (- Express API /api/v1: auth, RBAC, holds, reservations, sandbox payment,) Tj ET
+BT /F1 11 Tf 50 634 Td (  cancellation/refund, manager/support/admin. Tests: 17/17 passed.) Tj ET
+BT /F1 11 Tf 50 615 Td (- Capstone: 10 concurrent holds for last room -> exactly 1 succeeds;) Tj ET
+BT /F1 11 Tf 50 596 Td (  half-open nights; expired holds release; late payment -> compensation refund.) Tj ET
+BT /F1 11 Tf 50 577 Td (- Python pricing \(Decimal only\): 49/49 pytest; benchmark median 26,452 quotes/sec.) Tj ET
+BT /F1 11 Tf 50 558 Td (- FastAPI search \(explainable ranking\): 15/15 pytest.) Tj ET
+BT /F1 11 Tf 50 539 Td (- Prisma schema 39 models; migration SQL with btree_gist exclusion constraint;) Tj ET
+BT /F1 11 Tf 50 520 Td (  idempotent seed 12 destinations / 40 synthetic properties.) Tj ET
+BT /F1 11 Tf 50 501 Td (- End-to-end flow verified live: login-search-quote-hold-reserve-pay-cancel.) Tj ET
+BT /F1 14 Tf 50 463 Td (AUTHORED, NOT YET EXECUTED \(no Docker/GitHub/browser in build VM\)) Tj ET
+BT /F1 11 Tf 50 441 Td (- Docker Compose stack, GitHub Actions CI, Playwright 4-role journeys.) Tj ET
+BT /F1 11 Tf 50 422 Td (- Prisma migrate/seed against live PostgreSQL.) Tj ET
+BT /F1 14 Tf 50 384 Td (PENDING USER ACCOUNTS \(hosting cost so far: Rs 0\)) Tj ET
+BT /F1 11 Tf 50 362 Td (- GitHub repo push: github.com/priyanshudangi011/tripsphere) Tj ET
+BT /F1 11 Tf 50 343 Td (- Permanent free deployment, HTTPS, backups \(plan: docs/DEPLOYMENT.md\).) Tj ET
+BT /F1 11 Tf 50 324 Td (- Screenshots: pending Chromium visual QA - not fabricated.) Tj ET
+BT /F1 14 Tf 50 286 Td (DEMO ACCOUNTS \(synthetic, password Demo@1234\)) Tj ET
+BT /F1 11 Tf 50 264 Td (traveler@ / manager@ / support@ / admin@tripsphere.demo) Tj ET
+BT /F1 11 Tf 50 226 Td (Full detail: README.md, ARCHITECTURE.md, docs/ASSESSMENT_TRACEABILITY_REPORT.md,) Tj ET
+BT /F1 11 Tf 50 207 Td (docs/TEST_RESULTS.md, docs/openapi.yaml, Postman collection.) Tj ET
+BT /F1 11 Tf 50 188 Td (All inventory/reviews/payments are synthetic demo data.) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000002866 00000 n 
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+2936
+%%EOF

@@ -1,0 +1,13 @@
+health 200 {'status': 'ok', 'service': 'tripsphere-api', 'mode': 'demo-data', 'syntheticDemoData': True, 'database': 'not configured (synthetic demo-data mode)', 'redis': 'not configured (interval outbox fallback)', 'timestamp': '2026-12-20T16:31:34.823Z'}
+login traveler 200 role=TRAVELER
+search goa 200 count=4 first=prop-01 Ivory Bay Resort Goa
+property 200 rooms=['rt-prop-01-deluxe', 'rt-prop-01-premium', 'rt-prop-01-suite']
+quote 200 total=None currency=None
+hold 201 id=hold_50b5374283bd4a1db539 expiresAt=2026-12-20T16:41:34.904Z
+reservation 201 ref=TS558413 status=PENDING_PAYMENT
+payment 201 status=None reservationStatus=None
+mine 200 count=11
+cancel 200 {"reservation": {"id": "res_3eede4170f85443cabe0", "reference": "TS558413", "userId": "user-1", "holdId": "hold_50b5374283bd4a1db539", "propertyId": "prop-01", "propertyName": "Ivory Bay Resort Goa", "destinationId": "dest-goa", "roomTypeId": "rt-prop-01-deluxe", "roomTypeName": "Deluxe Room", "chec
+login manager@tripsphere.demo 200 role=PROPERTY_MANAGER
+login support@tripsphere.demo 200 role=SUPPORT_AGENT
+login admin@tripsphere.demo 200 role=PLATFORM_ADMIN
