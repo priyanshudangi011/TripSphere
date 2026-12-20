@@ -1,0 +1,16 @@
+{
+  "benchmark": "pricing.quote (4-night, promo, occupancy, extra bed)",
+  "iterationsPerRound": 20000,
+  "rounds": 5,
+  "quotesPerSecondPerRound": [
+    26093.2,
+    26704.5,
+    26348.1,
+    26452.0,
+    26629.5
+  ],
+  "quotesPerSecondMedian": 26452.0,
+  "quotesPerSecondBest": 26704.5,
+  "python": "3.12.3",
+  "platform": "Linux-7.0.0-58-generic-x86_64-with-glibc2.39"
+}
