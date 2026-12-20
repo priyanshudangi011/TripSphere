@@ -1,0 +1,553 @@
+// TripSphere normalized schema (PostgreSQL). Money = Decimal(12,2) + currency.
+// Half-open stay nights [checkIn, checkOut): see migration EXCLUDE constraint.
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+
+enum RoleName {
+  TRAVELER
+  PROPERTY_MANAGER
+  SUPPORT_AGENT
+  PLATFORM_ADMIN
+}
+enum HoldStatus {
+  ACTIVE
+  CONSUMED
+  EXPIRED
+  RELEASED
+}
+enum ReservationStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  CHECKED_IN
+  CHECKED_OUT
+  CANCELLED
+  PAYMENT_FAILED
+  EXPIRED
+}
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+enum RefundStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+enum ApprovalStatus {
+  APPROVED
+  PENDING
+  REJECTED
+}
+enum CaseStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+enum OutboxStatus {
+  PENDING
+  PROCESSED
+  FAILED
+}
+
+model Organization {
+  id String @id @default(cuid())
+  name String
+  properties Property[]
+  createdAt DateTime @default(now())
+  @@map("organizations")
+}
+model Role {
+  id String @id @default(cuid())
+  name RoleName @unique
+  users UserRole[]
+  @@map("roles")
+}
+model User {
+  id String @id @default(cuid())
+  email String @unique
+  name String
+  passwordHash String // scrypt
+  roles UserRole[]
+  sessions Session[]
+  holds Hold[]
+  reservations Reservation[]
+  staffMemberships StaffMembership[]
+  wishlist Wishlist?
+  itineraries Itinerary[]
+  reviews Review[]
+  notifications Notification[]
+  auditLogs AuditLog[]
+  supportCases SupportCase[] @relation("CaseAssignee")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@map("users")
+}
+model UserRole {
+  userId String
+  roleId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+model Session {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  familyId String
+  refreshTokenHash String @unique // sha256 of opaque token; rotation + reuse detection
+  expiresAt DateTime
+  usedAt DateTime?
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  @@index([userId, familyId])
+  @@map("sessions")
+}
+model Destination {
+  id String @id // dest-goa etc.
+  name String
+  state String
+  country String @default("India")
+  description String @default("")
+  imageUrl String?
+  properties Property[]
+  @@map("destinations")
+}
+model Property {
+  id String @id // prop-01 .. prop-40
+  organizationId String?
+  organization Organization? @relation(fields: [organizationId], references: [id])
+  destinationId String
+  destination Destination @relation(fields: [destinationId], references: [id])
+  name String
+  type String
+  stars Int
+  rating Decimal @db.Decimal(3, 2)
+  reviewCount Int @default(0)
+  address String
+  description String @default("")
+  freeCancellation Boolean @default(true)
+  approvalStatus ApprovalStatus @default(APPROVED)
+  currency String @default("INR") @db.Char(3)
+  amenities PropertyAmenity[]
+  images PropertyImage[]
+  staff StaffMembership[]
+  roomTypes RoomType[]
+  ratePlans RatePlan[]
+  reservations Reservation[]
+  holds Hold[]
+  reviews Review[]
+  wishlistItems WishlistItem[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([destinationId, approvalStatus])
+  @@map("properties")
+}
+model Amenity {
+  id String @id @default(cuid())
+  code String @unique
+  label String
+  properties PropertyAmenity[]
+  @@map("amenities")
+}
+model PropertyAmenity {
+  propertyId String
+  amenityId String
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  amenity Amenity @relation(fields: [amenityId], references: [id], onDelete: Cascade)
+  @@id([propertyId, amenityId])
+  @@map("property_amenities")
+}
+model PropertyImage {
+  id String @id @default(cuid())
+  propertyId String
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  url String
+  sortOrder Int @default(0)
+  @@index([propertyId, sortOrder])
+  @@map("property_images")
+}
+model StaffMembership {
+  id String @id @default(cuid())
+  userId String
+  propertyId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  staffRole String @default("PROPERTY_MANAGER")
+  @@unique([userId, propertyId])
+  @@map("staff_memberships")
+}
+model RoomType {
+  id String @id // rt-prop-01-deluxe etc.
+  propertyId String
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  name String
+  kind String // deluxe | premium | suite
+  maxGuests Int
+  bedType String
+  sizeSqm Int
+  baseRate Decimal @db.Decimal(12, 2)
+  currency String @default("INR") @db.Char(3)
+  totalRooms Int
+  physicalRooms PhysicalRoom[]
+  inventory DateInventory[]
+  holds Hold[]
+  reservations Reservation[]
+  @@unique([propertyId, kind])
+  @@map("room_types")
+}
+model PhysicalRoom {
+  id String @id @default(cuid())
+  roomTypeId String
+  roomType RoomType @relation(fields: [roomTypeId], references: [id], onDelete: Cascade)
+  roomNumber String
+  allocations PhysicalRoomAllocation[]
+  @@unique([roomTypeId, roomNumber])
+  @@map("physical_rooms")
+}
+// Defense-in-depth: migration adds EXCLUDE USING gist (physical_room_id WITH =,
+// daterange(check_in, check_out, '[)') WITH &&) WHERE status IN active states,
+// so one physical room can never be double-allocated for overlapping nights;
+// adjacent stays (checkout = next checkin) are allowed by half-open range.
+model PhysicalRoomAllocation {
+  id String @id @default(cuid())
+  physicalRoomId String
+  physicalRoom PhysicalRoom @relation(fields: [physicalRoomId], references: [id], onDelete: Cascade)
+  reservationId String?
+  reservation Reservation? @relation(fields: [reservationId], references: [id])
+  holdId String?
+  hold Hold? @relation(fields: [holdId], references: [id])
+  checkIn DateTime @db.Date
+  checkOut DateTime @db.Date
+  status String @default("ACTIVE") // ACTIVE | CONFIRMED | CHECKED_IN | RELEASED | CANCELLED | EXPIRED
+  createdAt DateTime @default(now())
+  @@index([physicalRoomId, checkIn, checkOut])
+  @@map("physical_room_allocations")
+}
+model DateInventory {
+  id String @id @default(cuid())
+  roomTypeId String
+  roomType RoomType @relation(fields: [roomTypeId], references: [id], onDelete: Cascade)
+  date DateTime @db.Date
+  total Int
+  held Int @default(0)
+  booked Int @default(0)
+  rate Decimal @db.Decimal(12, 2)
+  currency String @default("INR") @db.Char(3)
+  version Int @default(0) // optimistic-lock guard alongside row locks
+  @@unique([roomTypeId, date])
+  @@index([date])
+  @@map("date_inventory")
+}
+model RatePlan {
+  id String @id @default(cuid())
+  propertyId String
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  name String
+  multiplier Decimal @default(1) @db.Decimal(6, 4)
+  refundable Boolean @default(true)
+  seasonalRules SeasonalRule[]
+  createdAt DateTime @default(now())
+  @@map("rate_plans")
+}
+model SeasonalRule {
+  id String @id @default(cuid())
+  ratePlanId String?
+  ratePlan RatePlan? @relation(fields: [ratePlanId], references: [id], onDelete: Cascade)
+  name String
+  startMonth Int
+  endMonth Int
+  multiplier Decimal @db.Decimal(6, 4)
+  @@map("seasonal_rules")
+}
+model Promotion {
+  id String @id @default(cuid())
+  code String @unique // TRIP10
+  percentOff Int
+  capAmount Decimal @db.Decimal(12, 2)
+  currency String @default("INR") @db.Char(3)
+  active Boolean @default(true)
+  @@map("promotions")
+}
+model CancellationPolicy {
+  id String @id @default(cuid())
+  name String @unique
+  freeUntilDays Int @default(7)
+  tiers Json // [{minDays:3,feePercent:25},{minDays:1,feePercent:50},{minDays:0,feePercent:100}]
+  reservations Reservation[]
+  @@map("cancellation_policies")
+}
+model Hold {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id])
+  propertyId String
+  property Property @relation(fields: [propertyId], references: [id])
+  roomTypeId String
+  roomType RoomType @relation(fields: [roomTypeId], references: [id])
+  checkIn DateTime @db.Date
+  checkOut DateTime @db.Date
+  guests Int
+  rooms Int
+  status HoldStatus @default(ACTIVE)
+  expiresAt DateTime
+  quote Json
+  totalAmount Decimal @db.Decimal(12, 2)
+  currency String @default("INR") @db.Char(3)
+  nights HoldNight[]
+  reservation Reservation?
+  allocations PhysicalRoomAllocation[]
+  createdAt DateTime @default(now())
+  @@index([status, expiresAt])
+  @@map("holds")
+}
+model HoldNight {
+  id String @id @default(cuid())
+  holdId String
+  hold Hold @relation(fields: [holdId], references: [id], onDelete: Cascade)
+  date DateTime @db.Date
+  rooms Int
+  @@unique([holdId, date])
+  @@map("hold_nights")
+}
+model Guest {
+  id String @id @default(cuid())
+  name String
+  email String
+  phone String
+  reservations Reservation[]
+  @@index([email])
+  @@map("guests")
+}
+model Reservation {
+  id String @id @default(cuid())
+  reference String @unique
+  userId String
+  user User @relation(fields: [userId], references: [id])
+  holdId String? @unique
+  hold Hold? @relation(fields: [holdId], references: [id])
+  guestId String?
+  guest Guest? @relation(fields: [guestId], references: [id])
+  propertyId String
+  property Property @relation(fields: [propertyId], references: [id])
+  roomTypeId String
+  roomType RoomType @relation(fields: [roomTypeId], references: [id])
+  cancellationPolicyId String?
+  cancellationPolicy CancellationPolicy? @relation(fields: [cancellationPolicyId], references: [id])
+  checkIn DateTime @db.Date
+  checkOut DateTime @db.Date
+  guests Int
+  rooms Int
+  status ReservationStatus @default(PENDING_PAYMENT)
+  quote Json
+  totalAmount Decimal @db.Decimal(12, 2)
+  currency String @default("INR") @db.Char(3)
+  paymentDeadline DateTime?
+  nights ReservationNight[]
+  payments PaymentAttempt[]
+  refunds Refund[]
+  cancellation Cancellation?
+  allocations PhysicalRoomAllocation[]
+  review Review?
+  supportCases SupportCase[]
+  itineraryItems ItineraryItem[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([userId, status])
+  @@index([propertyId, checkIn])
+  @@map("reservations")
+}
+model ReservationNight {
+  id String @id @default(cuid())
+  reservationId String
+  reservation Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  date DateTime @db.Date
+  rooms Int
+  rate Decimal @db.Decimal(12, 2)
+  currency String @default("INR") @db.Char(3)
+  @@unique([reservationId, date])
+  @@map("reservation_nights")
+}
+model PaymentAttempt {
+  id String @id @default(cuid())
+  reservationId String
+  reservation Reservation @relation(fields: [reservationId], references: [id])
+  providerRef String @unique
+  method String @default("sandbox_card")
+  status PaymentStatus @default(PENDING)
+  amount Decimal @db.Decimal(12, 2)
+  currency String @default("INR") @db.Char(3)
+  refunds Refund[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([reservationId, status])
+  @@map("payment_attempts")
+}
+model WebhookEvent {
+  id String @id @default(cuid())
+  eventId String @unique // dedup key
+  providerRef String
+  status String
+  payload Json
+  processedAt DateTime @default(now())
+  @@map("webhook_events")
+}
+model Cancellation {
+  id String @id @default(cuid())
+  reservationId String @unique
+  reservation Reservation @relation(fields: [reservationId], references: [id])
+  feePercent Int
+  feeAmount Decimal @db.Decimal(12, 2)
+  refundAmount Decimal @db.Decimal(12, 2)
+  currency String @default("INR") @db.Char(3)
+  cancelledById String?
+  createdAt DateTime @default(now())
+  @@map("cancellations")
+}
+model Refund {
+  id String @id @default(cuid())
+  reservationId String
+  reservation Reservation @relation(fields: [reservationId], references: [id])
+  paymentId String?
+  payment PaymentAttempt? @relation(fields: [paymentId], references: [id])
+  amount Decimal @db.Decimal(12, 2)
+  currency String @default("INR") @db.Char(3)
+  status RefundStatus @default(PENDING)
+  reason String // cancellation | support_admin_refund | compensation_late_payment
+  createdAt DateTime @default(now())
+  @@index([reservationId, status])
+  @@map("refunds")
+}
+model Itinerary {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title String @default("My trips")
+  items ItineraryItem[]
+  createdAt DateTime @default(now())
+  @@map("itineraries")
+}
+model ItineraryItem {
+  id String @id @default(cuid())
+  itineraryId String
+  itinerary Itinerary @relation(fields: [itineraryId], references: [id], onDelete: Cascade)
+  reservationId String
+  reservation Reservation @relation(fields: [reservationId], references: [id])
+  sortOrder Int @default(0)
+  @@unique([itineraryId, reservationId])
+  @@map("itinerary_items")
+}
+model Wishlist {
+  id String @id @default(cuid())
+  userId String @unique
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items WishlistItem[]
+  @@map("wishlists")
+}
+model WishlistItem {
+  id String @id @default(cuid())
+  wishlistId String
+  wishlist Wishlist @relation(fields: [wishlistId], references: [id], onDelete: Cascade)
+  propertyId String
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  @@unique([wishlistId, propertyId])
+  @@map("wishlist_items")
+}
+model Review {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id])
+  propertyId String
+  property Property @relation(fields: [propertyId], references: [id])
+  reservationId String? @unique
+  reservation Reservation? @relation(fields: [reservationId], references: [id])
+  rating Int
+  title String @default("")
+  body String @default("")
+  createdAt DateTime @default(now())
+  @@index([propertyId, rating])
+  @@map("reviews")
+}
+model SupportCase {
+  id String @id @default(cuid())
+  reservationId String?
+  reservation Reservation? @relation(fields: [reservationId], references: [id])
+  assigneeId String?
+  assignee User? @relation("CaseAssignee", fields: [assigneeId], references: [id])
+  subject String
+  description String @default("")
+  priority String @default("MEDIUM")
+  status CaseStatus @default(OPEN)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([status, priority])
+  @@map("support_cases")
+}
+model Notification {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title String
+  body String
+  read Boolean @default(false)
+  sourceEventId String? @unique // outbox idempotency
+  createdAt DateTime @default(now())
+  @@index([userId, read])
+  @@map("notifications")
+}
+model AuditLog {
+  id String @id @default(cuid())
+  actorId String?
+  actor User? @relation(fields: [actorId], references: [id])
+  action String
+  entity String
+  entityId String
+  metadata Json @default("{}")
+  createdAt DateTime @default(now())
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+model IdempotencyKey {
+  id String @id @default(cuid())
+  scope String // userId + route
+  key String
+  fingerprint String
+  responseStatus Int
+  responseBody Json
+  createdAt DateTime @default(now())
+  @@unique([scope, key])
+  @@map("idempotency_keys")
+}
+model OutboxEvent {
+  id String @id @default(cuid())
+  type String
+  payload Json
+  status OutboxStatus @default(PENDING)
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now())
+  lastError String?
+  processedAt DateTime?
+  createdAt DateTime @default(now())
+  @@index([status, nextAttemptAt])
+  @@map("outbox_events")
+}
+model JobExecution {
+  id String @id @default(cuid())
+  name String
+  status String
+  detail String @default("")
+  outboxEventId String?
+  createdAt DateTime @default(now())
+  @@index([name, createdAt])
+  @@map("job_executions")
+}
