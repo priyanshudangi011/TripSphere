@@ -3,6 +3,7 @@
 import { PROPERTIES, DESTINATIONS, propertyById, type Property, type Destination, type Booking, seedBookings } from './data';
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4100/api/v1').replace(/\/$/, '');
+export const OFFLINE_DEMO = process.env.NEXT_PUBLIC_OFFLINE_DEMO === 'true';
 
 export interface AuthState { token: string; refreshToken?: string; role: string; name: string; email: string; demo?: boolean }
 
@@ -78,7 +79,7 @@ export function normalizeProperty(raw: any): Property {
           capacity: num(r.capacity ?? r.maxGuests, base.rooms[i % base.rooms.length].capacity),
           sizeSqft: num(r.sizeSqft ?? r.size, base.rooms[i % base.rooms.length].sizeSqft),
           bed: r.bed || r.bedType || base.rooms[i % base.rooms.length].bed,
-          basePrice: num(r.basePrice ?? r.price ?? r.nightlyPrice ?? r.rate, base.rooms[i % base.rooms.length].basePrice),
+          basePrice: num(r.basePrice ?? r.baseRate ?? r.price ?? r.nightlyPrice ?? r.rate, base.rooms[i % base.rooms.length].basePrice),
           available: num(r.available ?? r.availableRooms ?? r.inventory, base.rooms[i % base.rooms.length].available),
           cancellation: r.cancellation || base.rooms[i % base.rooms.length].cancellation,
           breakfast: Boolean(r.breakfast ?? base.rooms[i % base.rooms.length].breakfast),
@@ -91,6 +92,22 @@ export const normalizeDestination = (raw: any): Destination => {
   const local = DESTINATIONS.find((d) => d.id === raw?.id);
   return { ...(local ?? DESTINATIONS[0]), id: String(raw?.id ?? local?.id), name: raw?.name || local?.name || 'Destination', image: raw?.image || raw?.imageUrl || local?.image || DESTINATIONS[0].image };
 };
+
+export function normalizeBooking(raw: any): Booking {
+  const property = propertyById(raw.propertyId);
+  const paidPaise = (raw.payments ?? []).reduce((sum: number, payment: any) =>
+    ['SUCCEEDED', 'PARTIALLY_REFUNDED', 'REFUNDED'].includes(payment.status) ? sum + payment.amountPaise : sum, 0);
+  return {
+    id: raw.id, reference: raw.reference, propertyId: raw.propertyId,
+    propertyName: raw.propertyName ?? property?.name ?? raw.propertyId, city: property?.city ?? '',
+    roomName: raw.roomTypeName ?? raw.roomTypeId, guestName: raw.guest?.name ?? '',
+    email: raw.guest?.email ?? '', phone: raw.guest?.phone ?? '',
+    checkIn: raw.checkIn, checkOut: raw.checkOut, guests: raw.guests, rooms: raw.rooms, status: raw.status,
+    total: raw.quote?.total ?? raw.total ?? 0, roomTotal: raw.quote?.roomSubtotal ?? 0,
+    paid: paidPaise / 100, paymentMethod: 'Sandbox card', createdAt: raw.createdAt,
+    ...(raw.cancellation ? { refund: raw.cancellation.refundPaise / 100, cancellationFee: raw.cancellation.feePaise / 100 } : {}),
+  };
+}
 
 export interface FetchResult<T> { data: T; fromApi: boolean }
 

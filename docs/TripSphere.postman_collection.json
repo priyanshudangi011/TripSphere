@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "TripSphere API",
-    "description": "Mirrors docs/openapi.yaml / CONTRACT.md. Set token from POST /auth/login response (data.accessToken). Demo password for all accounts: Demo@1234.",
+    "description": "Executable workflow for the isolated synthetic TripSphere evaluator database. Run in collection order with Newman. Change baseUrl and evaluatorPassword for a private evaluator deployment. The deliberately invalid webhook and invalid state transitions assert safe rejection.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -32,6 +32,18 @@
     {
       "key": "userId",
       "value": ""
+    },
+    {
+      "key": "evaluatorPassword",
+      "value": "Demo@1234"
+    },
+    {
+      "key": "stayStart",
+      "value": ""
+    },
+    {
+      "key": "stayEnd",
+      "value": ""
     }
   ],
   "item": [
@@ -57,7 +69,18 @@
                 "health"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Health', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Ready",
@@ -78,7 +101,18 @@
                 "ready"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Ready', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -107,14 +141,31 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"traveler@tripsphere.demo\",\n  \"password\": \"Demo@1234\"\n}",
+              "raw": "{\n  \"email\": \"traveler@tripsphere.demo\",\n  \"password\": \"{{evaluatorPassword}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Login (traveler)', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) {",
+                  "  const auth = pm.response.json().data;",
+                  "  pm.collectionVariables.set('travelerToken', auth.accessToken);",
+                  "  pm.collectionVariables.set('refreshToken', auth.refreshToken);",
+                  "  pm.collectionVariables.set('userId', auth.user.id);",
+                  "}"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Login (manager)",
@@ -138,14 +189,29 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"manager@tripsphere.demo\",\n  \"password\": \"Demo@1234\"\n}",
+              "raw": "{\n  \"email\": \"manager@tripsphere.demo\",\n  \"password\": \"{{evaluatorPassword}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Login (manager)', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) {",
+                  "  const auth = pm.response.json().data;",
+                  "  pm.collectionVariables.set('managerToken', auth.accessToken);",
+                  "}"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Login (support)",
@@ -169,14 +235,29 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"support@tripsphere.demo\",\n  \"password\": \"Demo@1234\"\n}",
+              "raw": "{\n  \"email\": \"support@tripsphere.demo\",\n  \"password\": \"{{evaluatorPassword}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Login (support)', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) {",
+                  "  const auth = pm.response.json().data;",
+                  "  pm.collectionVariables.set('supportToken', auth.accessToken);",
+                  "}"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Login (admin)",
@@ -200,14 +281,29 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"admin@tripsphere.demo\",\n  \"password\": \"Demo@1234\"\n}",
+              "raw": "{\n  \"email\": \"admin@tripsphere.demo\",\n  \"password\": \"{{evaluatorPassword}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Login (admin)', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) {",
+                  "  const auth = pm.response.json().data;",
+                  "  pm.collectionVariables.set('adminToken', auth.accessToken);",
+                  "}"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Refresh",
@@ -238,42 +334,24 @@
                 }
               }
             }
-          }
-        },
-        {
-          "name": "Logout",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{token}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/auth/logout",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "auth",
-                "logout"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Refresh', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) {",
+                  "  const auth = pm.response.json().data;",
+                  "  pm.collectionVariables.set('travelerToken', auth.accessToken);",
+                  "  pm.collectionVariables.set('refreshToken', auth.refreshToken);",
+                  "  pm.collectionVariables.set('userId', auth.user.id);",
+                  "}"
+                ]
               }
             }
-          }
+          ]
         },
         {
           "name": "Me",
@@ -286,7 +364,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{travelerToken}}"
               }
             ],
             "url": {
@@ -299,7 +377,18 @@
                 "me"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Me', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -325,7 +414,18 @@
                 "destinations?q=goa"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Destinations', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Search properties",
@@ -338,15 +438,26 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/properties?destination=dest-goa&checkIn=2026-12-24&checkOut=2026-12-27&guests=2&rooms=1&sort=price_asc&page=1&pageSize=10",
+              "raw": "{{baseUrl}}/properties?destination=dest-goa&checkIn={{stayStart}}&checkOut={{stayEnd}}&guests=2&rooms=1&sort=price_asc&page=1&pageSize=10",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "properties?destination=dest-goa&checkIn=2026-12-24&checkOut=2026-12-27&guests=2&rooms=1&sort=price_asc&page=1&pageSize=10"
+                "properties?destination=dest-goa&checkIn={{stayStart}}&checkOut={{stayEnd}}&guests=2&rooms=1&sort=price_asc&page=1&pageSize=10"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Search properties', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Property detail",
@@ -359,16 +470,27 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/properties/prop-01?checkIn=2026-12-24&checkOut=2026-12-27",
+              "raw": "{{baseUrl}}/properties/prop-01?checkIn={{stayStart}}&checkOut={{stayEnd}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "properties",
-                "prop-01?checkIn=2026-12-24&checkOut=2026-12-27"
+                "prop-01?checkIn={{stayStart}}&checkOut={{stayEnd}}"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Property detail', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Availability",
@@ -381,17 +503,28 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/properties/prop-01/availability?checkIn=2026-12-24&checkOut=2026-12-27",
+              "raw": "{{baseUrl}}/properties/prop-01/availability?checkIn={{stayStart}}&checkOut={{stayEnd}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "properties",
                 "prop-01",
-                "availability?checkIn=2026-12-24&checkOut=2026-12-27"
+                "availability?checkIn={{stayStart}}&checkOut={{stayEnd}}"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Availability', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -419,14 +552,25 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"propertyId\": \"prop-01\",\n  \"roomTypeId\": \"rt-prop-01-deluxe\",\n  \"checkIn\": \"2026-12-24\",\n  \"checkOut\": \"2026-12-27\",\n  \"guests\": 2,\n  \"rooms\": 1,\n  \"promoCode\": \"TRIP10\"\n}",
+              "raw": "{\n  \"propertyId\": \"prop-01\",\n  \"roomTypeId\": \"rt-prop-01-deluxe\",\n  \"checkIn\": \"{{stayStart}}\",\n  \"checkOut\": \"{{stayEnd}}\",\n  \"guests\": 2,\n  \"rooms\": 1,\n  \"promoCode\": \"TRIP10\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Quote', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Create hold",
@@ -439,7 +583,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{travelerToken}}"
               },
               {
                 "key": "Idempotency-Key",
@@ -457,14 +601,26 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"propertyId\": \"prop-01\",\n  \"roomTypeId\": \"rt-prop-01-deluxe\",\n  \"checkIn\": \"2026-12-24\",\n  \"checkOut\": \"2026-12-27\",\n  \"guests\": 2,\n  \"rooms\": 1\n}",
+              "raw": "{\n  \"propertyId\": \"prop-01\",\n  \"roomTypeId\": \"rt-prop-01-deluxe\",\n  \"checkIn\": \"{{stayStart}}\",\n  \"checkOut\": \"{{stayEnd}}\",\n  \"guests\": 2,\n  \"rooms\": 1\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201 Create hold', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code === 201) pm.collectionVariables.set('holdId', pm.response.json().data.id);"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Create reservation",
@@ -477,7 +633,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{travelerToken}}"
               },
               {
                 "key": "Idempotency-Key",
@@ -495,52 +651,26 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"holdId\": \"{{holdId}}\",\n  \"guest\": {\n    \"name\": \"Aarav Mehta\",\n    \"email\": \"traveler@tripsphere.demo\",\n    \"phone\": \"+91-9000000000\"\n  }\n}",
+              "raw": "{\n  \"holdId\": \"{{holdId}}\",\n  \"guest\": {\n    \"name\": \"Evaluator Guest\",\n    \"email\": \"traveler@tripsphere.demo\",\n    \"phone\": \"+91 98765 43210\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             }
-          }
-        },
-        {
-          "name": "Pay (sandbox success)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{token}}"
-              },
-              {
-                "key": "Idempotency-Key",
-                "value": "{{$guid}}"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/payments",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "payments"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"reservationId\": \"{{reservationId}}\",\n  \"method\": \"sandbox_card\",\n  \"simulate\": \"success\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201 Create reservation', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code === 201) pm.collectionVariables.set('reservationId', pm.response.json().data.id);"
+                ]
               }
             }
-          }
+          ]
         },
         {
           "name": "Pay (sandbox failure)",
@@ -553,7 +683,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{travelerToken}}"
               },
               {
                 "key": "Idempotency-Key",
@@ -578,16 +708,80 @@
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201 Pay (sandbox failure)', function () { pm.response.to.have.status(201); });"
+                ]
+              }
+            }
+          ]
         },
         {
-          "name": "Payment webhook (needs x-sandbox-signature HMAC header)",
+          "name": "Pay (sandbox success)",
           "request": {
             "method": "POST",
             "header": [
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{travelerToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reservationId\": \"{{reservationId}}\",\n  \"method\": \"sandbox_card\",\n  \"simulate\": \"success\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201 Pay (sandbox success)', function () { pm.response.to.have.status(201); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject invalid payment callback signature",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-sandbox-signature",
+                "value": "invalid"
               }
             ],
             "url": {
@@ -609,7 +803,18 @@
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401 Reject invalid payment callback signature', function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Cancel reservation",
@@ -622,7 +827,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{travelerToken}}"
               },
               {
                 "key": "Idempotency-Key",
@@ -649,7 +854,18 @@
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Cancel reservation', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Refund (support/admin)",
@@ -662,7 +878,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{supportToken}}"
               },
               {
                 "key": "Idempotency-Key",
@@ -687,7 +903,18 @@
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Refund (support/admin)', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "My reservations",
@@ -700,7 +927,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{travelerToken}}"
               }
             ],
             "url": {
@@ -713,7 +940,18 @@
                 "mine"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 My reservations', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Reservation detail",
@@ -726,7 +964,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{travelerToken}}"
               }
             ],
             "url": {
@@ -739,7 +977,18 @@
                 "{{reservationId}}"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Reservation detail', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "My itinerary",
@@ -752,7 +1001,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{travelerToken}}"
               }
             ],
             "url": {
@@ -765,7 +1014,18 @@
                 "mine"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 My itinerary', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Add wishlist",
@@ -778,7 +1038,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{travelerToken}}"
               }
             ],
             "url": {
@@ -800,7 +1060,18 @@
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201 Add wishlist', function () { pm.response.to.have.status(201); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Wishlist",
@@ -813,7 +1084,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{travelerToken}}"
               }
             ],
             "url": {
@@ -825,7 +1096,18 @@
                 "wishlist"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Wishlist', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Notifications",
@@ -838,7 +1120,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{travelerToken}}"
               }
             ],
             "url": {
@@ -850,7 +1132,18 @@
                 "notifications"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Notifications', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -868,7 +1161,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{managerToken}}"
               }
             ],
             "url": {
@@ -881,7 +1174,18 @@
                 "dashboard"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Dashboard', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "My properties",
@@ -894,7 +1198,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{managerToken}}"
               }
             ],
             "url": {
@@ -907,7 +1211,18 @@
                 "properties"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 My properties', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Inventory calendar",
@@ -920,20 +1235,31 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{managerToken}}"
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/manager/inventory?propertyId=prop-01&from=2026-12-24&to=2026-12-31",
+              "raw": "{{baseUrl}}/manager/inventory?propertyId=prop-01&from={{stayStart}}&to={{stayEnd}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "manager",
-                "inventory?propertyId=prop-01&from=2026-12-24&to=2026-12-31"
+                "inventory?propertyId=prop-01&from={{stayStart}}&to={{stayEnd}}"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Inventory calendar', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Update inventory night",
@@ -946,7 +1272,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{managerToken}}"
               }
             ],
             "url": {
@@ -961,14 +1287,25 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"propertyId\": \"prop-01\",\n  \"roomTypeId\": \"rt-prop-01-deluxe\",\n  \"date\": \"2026-12-24\",\n  \"available\": 3,\n  \"rate\": \"4500.00\"\n}",
+              "raw": "{\n  \"propertyId\": \"prop-01\",\n  \"roomTypeId\": \"rt-prop-01-deluxe\",\n  \"date\": \"{{stayStart}}\",\n  \"available\": 3,\n  \"rate\": 4500\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Update inventory night', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Rate plans",
@@ -981,7 +1318,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{managerToken}}"
               }
             ],
             "url": {
@@ -994,7 +1331,18 @@
                 "rate-plans"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Rate plans', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Create rate plan",
@@ -1007,7 +1355,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{managerToken}}"
               }
             ],
             "url": {
@@ -1022,14 +1370,25 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"propertyId\": \"prop-01\",\n  \"roomTypeId\": \"rt-prop-01-deluxe\",\n  \"name\": \"Festive\",\n  \"nightlyRate\": \"5200.00\",\n  \"cancellation\": \"PARTIAL\"\n}",
+              "raw": "{\n  \"propertyId\": \"prop-01\",\n  \"name\": \"Festive evaluator rate\",\n  \"multiplier\": 1.08,\n  \"refundable\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201 Create rate plan', function () { pm.response.to.have.status(201); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Bookings",
@@ -1042,7 +1401,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{managerToken}}"
               }
             ],
             "url": {
@@ -1055,10 +1414,21 @@
                 "bookings"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Bookings', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
-          "name": "Check-in",
+          "name": "Check-in rejects cancelled reservation",
           "request": {
             "method": "POST",
             "header": [
@@ -1068,7 +1438,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{managerToken}}"
               }
             ],
             "url": {
@@ -1092,10 +1462,21 @@
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409 Check-in rejects cancelled reservation', function () { pm.response.to.have.status(409); });"
+                ]
+              }
+            }
+          ]
         },
         {
-          "name": "Check-out",
+          "name": "Check-out rejects cancelled reservation",
           "request": {
             "method": "POST",
             "header": [
@@ -1105,7 +1486,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{managerToken}}"
               }
             ],
             "url": {
@@ -1129,7 +1510,18 @@
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409 Check-out rejects cancelled reservation', function () { pm.response.to.have.status(409); });"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -1147,7 +1539,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{supportToken}}"
               }
             ],
             "url": {
@@ -1160,7 +1552,18 @@
                 "reservations?q=TS-2026"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Search reservations', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Cases",
@@ -1173,7 +1576,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{supportToken}}"
               }
             ],
             "url": {
@@ -1186,7 +1589,18 @@
                 "cases"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Cases', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Open case",
@@ -1199,7 +1613,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{supportToken}}"
               }
             ],
             "url": {
@@ -1221,7 +1635,19 @@
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201 Open case', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code === 201) pm.collectionVariables.set('caseId', pm.response.json().data.id);"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Update case",
@@ -1234,7 +1660,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{supportToken}}"
               }
             ],
             "url": {
@@ -1257,7 +1683,18 @@
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Update case', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Refund request",
@@ -1270,7 +1707,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{supportToken}}"
               },
               {
                 "key": "Idempotency-Key",
@@ -1298,7 +1735,18 @@
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201 Refund request', function () { pm.response.to.have.status(201); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Audit",
@@ -1311,7 +1759,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{supportToken}}"
               }
             ],
             "url": {
@@ -1324,7 +1772,18 @@
                 "audit"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Audit', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -1342,7 +1801,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": {
@@ -1355,7 +1814,18 @@
                 "metrics"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Metrics', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Users",
@@ -1368,7 +1838,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": {
@@ -1381,7 +1851,18 @@
                 "users"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Users', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Change role",
@@ -1394,7 +1875,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": {
@@ -1411,14 +1892,25 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"role\": \"SUPPORT_AGENT\"\n}",
+              "raw": "{\n  \"role\": \"TRAVELER\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Change role', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Properties",
@@ -1431,7 +1923,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": {
@@ -1444,7 +1936,18 @@
                 "properties"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Properties', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Property approval",
@@ -1457,7 +1960,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": {
@@ -1481,7 +1984,18 @@
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Property approval', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Audit",
@@ -1494,7 +2008,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": {
@@ -1507,7 +2021,18 @@
                 "audit"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Audit', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Jobs",
@@ -1520,7 +2045,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": {
@@ -1533,7 +2058,18 @@
                 "jobs"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Jobs', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Integrations",
@@ -1546,7 +2082,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": {
@@ -1559,9 +2095,85 @@
                 "integrations"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Integrations', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         }
       ]
+    },
+    {
+      "name": "Session cleanup",
+      "item": [
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{travelerToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "logout"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Logout', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const current = new Date();",
+          "const offset = (days) => new Date(current.getTime() + days * 86400000).toISOString().slice(0, 10);",
+          "pm.collectionVariables.set('stayStart', offset(35));",
+          "pm.collectionVariables.set('stayEnd', offset(38));"
+        ]
+      }
     }
   ]
 }

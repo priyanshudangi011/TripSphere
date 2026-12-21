@@ -1,20 +1,25 @@
-import { expect, type Page } from '@playwright/test';
+﻿import { expect, type Page } from '@playwright/test';
+import path from 'node:path';
 
-// Demo accounts per CONTRACT.md (synthetic, password Demo@1234 for all).
 export const ACCOUNTS = {
-  traveler: { email: 'traveler@tripsphere.demo', password: 'Demo@1234', name: 'Aarav Mehta' },
-  manager: { email: 'manager@tripsphere.demo', password: 'Demo@1234', name: 'Meera Kapoor' },
-  support: { email: 'support@tripsphere.demo', password: 'Demo@1234', name: 'Rohan Shah' },
-  admin: { email: 'admin@tripsphere.demo', password: 'Demo@1234', name: 'Priya Nair' },
+  traveler: { email: 'traveler@tripsphere.demo', home: '/traveler' },
+  manager: { email: 'manager@tripsphere.demo', home: '/manager' },
+  support: { email: 'support@tripsphere.demo', home: '/support' },
+  admin: { email: 'admin@tripsphere.demo', home: '/admin' },
 } as const;
 
-export async function login(page: Page, account: { email: string; password: string }) {
+export async function login(page: Page, account: { email: string; home: string }) {
   await page.goto('/login');
-  await page.getByLabel(/email/i).fill(account.email);
-  await page.getByLabel(/password/i).fill(account.password);
-  await page.getByRole('button', { name: /log ?in|sign ?in/i }).click();
-  // Landing anywhere authenticated: dashboard/account/itinerary/home with logout.
-  await expect(
-    page.getByRole('button', { name: /log ?out|sign ?out/i }).or(page.getByText(/dashboard|itinerary|my (trips|bookings)/i).first()),
-  ).toBeVisible();
+  await page.getByLabel('Email', { exact: true }).fill(account.email);
+  await page.getByLabel('Password', { exact: true }).fill(process.env.EVALUATOR_PASSWORD ?? 'Demo@1234');
+  const response = page.waitForResponse((r) => r.url().endsWith('/api/v1/auth/login') && r.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  expect((await response).ok()).toBe(true);
+  await expect(page).toHaveURL(new RegExp(account.home + '$'));
+}
+
+export async function capture(page: Page, name: string) {
+  if (!process.env.TRIPSPHERE_SCREENSHOTS) return;
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: path.join(process.env.TRIPSPHERE_SCREENSHOTS, name + '.png'), animations: 'disabled' });
 }

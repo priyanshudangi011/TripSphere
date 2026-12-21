@@ -1,49 +1,54 @@
-import { expect, test } from '@playwright/test';
-import { ACCOUNTS, login } from './helpers';
+﻿import { expect, test } from '@playwright/test';
+import { ACCOUNTS, capture, login } from './helpers';
 
-// Journey: landing -> search -> property -> checkout (sandbox payment).
-test.describe('traveler booking journey', () => {
-  test('search Goa, open a property, hold and pay (sandbox success)', async ({ page }) => {
-    await page.goto('/');
-    await expect(page.getByText(/tripsphere/i).first()).toBeVisible();
+test('search, price, hold, payment retry, itinerary and cancellation use the live API', async ({ page }) => {
+  await login(page, ACCOUNTS.traveler);
+  await page.goto('/');
+  await expect(page.getByRole('combobox', { name: 'Destination' })).toBeVisible();
+  await capture(page, '01-home');
+  await page.getByRole('combobox', { name: 'Destination' }).fill('Goa');
+  await page.getByRole('option', { name: /Goa/ }).first().click();
+  await page.getByRole('form', { name: 'Search stays' }).getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Stays in Goa' })).toBeVisible();
+  await capture(page, '02-search');
+  await page.getByRole('link', { name: 'View stay', exact: true }).first().click();
+  const reserve = page.getByRole('link', { name: 'Reserve Deluxe Room' });
+  await expect(reserve).toBeVisible();
+  await capture(page, '03-property');
+  await reserve.click();
+  await page.getByLabel('Full name', { exact: true }).fill('Evaluator Guest');
+  await page.getByLabel('Email', { exact: true }).fill(ACCOUNTS.traveler.email);
+  await page.getByLabel('Phone', { exact: true }).fill('+91 98765 43210');
+  await page.getByPlaceholder('TRIP10').fill('TRIP10');
+  const held = page.waitForResponse((r) => r.url().endsWith('/api/v1/holds') && r.request().method() === 'POST');
+  await page.getByRole('button', { name: /Continue.*hold my room/ }).click();
+  const hold = await held;
+  expect(hold.status()).toBe(201);
+  expect((await hold.json()).data.quote.rulesVersion).toBe('v1');
+  await expect(page.getByText(/room held by the server/i)).toBeVisible();
+  await capture(page, '04-hold');
+  await page.getByRole('radio', { name: /simulate failure/i }).check();
+  await page.getByRole('button', { name: /^Pay .*sandbox/ }).click();
+  await expect(page.getByRole('alert')).toContainText('Sandbox payment declined');
+  await page.getByRole('radio', { name: /simulate success/i }).check();
+  await page.getByRole('button', { name: /^Pay .*sandbox/ }).click();
+  await expect(page.getByRole('heading', { name: 'Booking confirmed!' })).toBeVisible();
+  await capture(page, '05-confirmation');
+  const reference = await page.getByText(/^TS[0-9]{6}$/).innerText();
+  await page.getByRole('link', { name: 'View my trips' }).click();
+  const trip = page.locator('div.rounded-3xl').filter({ has: page.getByText(reference, { exact: true }) }).filter({ has: page.getByRole('button', { name: 'Cancel booking', exact: true }) }).last();
+  await expect(trip).toBeVisible();
+  await capture(page, '06-traveler');
+  await trip.getByRole('button', { name: 'Cancel booking', exact: true }).click();
+  const cancellation = page.waitForResponse((r) => /\/reservations\/[^/]+\/cancel$/.test(r.url()) && r.request().method() === 'POST');
+  await page.getByRole('dialog').getByRole('button', { name: 'Yes, cancel & refund' }).click();
+  expect((await cancellation).ok()).toBe(true);
+});
 
-    // Destination search (dest-goa seeded).
-    const searchBox = page.getByPlaceholder(/destination|where|search/i).first();
-    await searchBox.fill('Goa');
-    await page.getByRole('option', { name: /goa/i }).first().click().catch(async () => {
-      await page.getByRole('button', { name: /search/i }).first().click();
-    });
-
-    // Results -> first property.
-    await expect(page.getByText(/goa/i).first()).toBeVisible();
-    const firstProperty = page.getByRole('link').filter({ hasText: /₹|INR|night/i }).first();
-    await firstProperty.click();
-
-    // Property detail: room selection + price breakdown visible.
-    await expect(page.getByText(/deluxe|premium|suite/i).first()).toBeVisible();
-    await page.getByRole('button', { name: /book|reserve|select/i }).first().click();
-
-    // Checkout requires auth: log in as the demo traveler if prompted.
-    if (await page.getByLabel(/email/i).isVisible().catch(() => false)) {
-      await login(page, ACCOUNTS.traveler);
-      await page.goBack().catch(() => undefined);
-    }
-
-    // Guest details + sandbox payment.
-    const nameField = page.getByLabel(/full name|guest name|name/i).first();
-    if (await nameField.isVisible().catch(() => false)) {
-      await nameField.fill(ACCOUNTS.traveler.name);
-    }
-    await page.getByRole('button', { name: /pay|confirm booking|complete/i }).first().click();
-
-    // Confirmation: reference + CONFIRMED state (payment failure must never
-    // produce this — see API tests for the failure path).
-    await expect(page.getByText(/confirmed|booking reference|TS-/i).first()).toBeVisible();
-  });
-
-  test('traveler sees itinerary and wishlist after login', async ({ page }) => {
-    await login(page, ACCOUNTS.traveler);
-    await page.goto('/itinerary').catch(() => undefined);
-    await expect(page.getByText(/itinerary|my (trips|bookings)|no upcoming/i).first()).toBeVisible();
-  });
+test('mobile homepage maintains a usable viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await expect(page.getByRole('combobox', { name: 'Destination' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await capture(page, '07-mobile-home');
 });

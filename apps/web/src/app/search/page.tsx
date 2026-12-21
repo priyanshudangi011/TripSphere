@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { GitCompareArrows, LayoutGrid, List, MapPin, SlidersHorizontal, X } from 'lucide-react';
 import { AMENITY_POOL, DESTINATIONS, PROPERTIES, addDays, filterProperties, inr, todayIso, type Property } from '@/lib/data';
-import { getWithFallback, normalizeProperty } from '@/lib/api';
+import { getWithFallback, normalizeProperty, OFFLINE_DEMO } from '@/lib/api';
 import { Badge, Btn, Card, DemoModePill, EmptyState, Field, Modal, PropertyCard, RatingPill, SkeletonCard, Stars, Table, Td, cx, inputCls } from '@/components/ui';
 
 const PAGE_SIZE = 9;
@@ -18,6 +18,7 @@ function SearchInner() {
   const [checkIn, setCheckIn] = useState(sp.get('checkIn') || addDays(todayIso(), 7));
   const [checkOut, setCheckOut] = useState(sp.get('checkOut') || addDays(todayIso(), 9));
   const [guests, setGuests] = useState(Number(sp.get('guests') || 2));
+  const rooms = Number(sp.get('rooms') || 1);
   const [maxPrice, setMaxPrice] = useState(16000); const [minPrice, setMinPrice] = useState(0);
   const [type, setType] = useState(''); const [stars, setStars] = useState(0); const [minRating, setMinRating] = useState(0);
   const [cancellation, setCancellation] = useState(''); const [amenities, setAmenities] = useState<string[]>([]);
@@ -27,17 +28,18 @@ function SearchInner() {
 
   const filters = { q, destination, minPrice, maxPrice, type, amenities, stars, minRating, cancellation, sort };
   const query = useQuery({
-    queryKey: ['properties', destination, q, sort],
+    queryKey: ['properties', destination, q, sort, checkIn, checkOut, guests, rooms],
     queryFn: () => {
-      const params = new URLSearchParams({ sort, page: '1', pageSize: '40', checkIn, checkOut, guests: String(guests) });
+      const params = new URLSearchParams({ sort, page: '1', pageSize: '40', checkIn, checkOut, guests: String(guests), rooms: String(rooms) });
       if (destination) params.set('destination', destination);
-      return getWithFallback<Property[]>(`/properties?${params}`, () => PROPERTIES, (raw) => {
+      return getWithFallback<Property[]>(`/properties?${params}`, () => OFFLINE_DEMO ? PROPERTIES : [], (raw) => {
         const list = Array.isArray(raw) ? raw : raw?.items || raw?.properties || [];
-        return list.length ? list.map(normalizeProperty) : PROPERTIES;
+        return list.map(normalizeProperty);
       });
     },
   });
-  const all = query.data?.data ?? PROPERTIES;
+  const all = query.data?.data ?? [];
+  const stayParams = new URLSearchParams({ checkIn, checkOut, guests: String(guests), rooms: String(rooms) });
   const results = useMemo(() => filterProperties(all, filters), [all, q, destination, minPrice, maxPrice, type, amenities, stars, minRating, cancellation, sort]); // eslint-disable-line
   const pages = Math.max(1, Math.ceil(results.length / PAGE_SIZE));
   const pageItems = results.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -131,7 +133,7 @@ function SearchInner() {
           {query.isLoading ? <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{Array.from({ length: 6 }).map((_, i) => <SkeletonCard key={i} />)}</div>
             : results.length === 0 ? <EmptyState title="No stays match those filters" body="Try widening the price range or removing an amenity or two — synthetic inventory is plentiful, just picky." action={<Btn onClick={clearFilters}>Clear filters</Btn>} />
             : <div className={cx('grid gap-5', layout === 'grid' ? 'sm:grid-cols-2 xl:grid-cols-3' : 'grid-cols-1')}>
-                {pageItems.map((p) => <div key={p.id} className={cx('rounded-3xl', highlight === p.id && 'ring-2 ring-sand-400')}><PropertyCard p={p} layout={layout} compare={compare.some((c) => c.id === p.id)} onCompare={toggleCompare} /></div>)}
+                {pageItems.map((p) => <div key={p.id} className={cx('rounded-3xl', highlight === p.id && 'ring-2 ring-sand-400')}><PropertyCard p={p} href={`/property/${p.id}?${stayParams}`} layout={layout} compare={compare.some((c) => c.id === p.id)} onCompare={toggleCompare} /></div>)}
               </div>}
 
           {pages > 1 && (

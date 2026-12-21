@@ -1,25 +1,23 @@
-import { expect, test } from '@playwright/test';
-import { ACCOUNTS, login } from './helpers';
+﻿import { expect, test } from '@playwright/test';
+import { ACCOUNTS, capture, login } from './helpers';
 
-// Journey: manager dashboard -> assigned properties -> inventory calendar.
-test.describe('property manager portal', () => {
-  test('manager sees assigned properties and inventory calendar', async ({ page }) => {
-    await login(page, ACCOUNTS.manager);
-    await page.goto('/manager').catch(() => undefined);
-    await expect(page.getByText(/dashboard|properties|inventory|bookings/i).first()).toBeVisible();
-
-    // Assigned properties only (demo manager: prop-01..prop-08).
-    await page.getByRole('link', { name: /properties/i }).first().click().catch(() => undefined);
-    await expect(page.getByText(/prop-0[1-8]|goa|jaipur|udaipur/i).first()).toBeVisible();
-
-    // Inventory calendar for an assigned property.
-    await page.getByRole('link', { name: /inventory|calendar/i }).first().click().catch(() => undefined);
-    await expect(page.getByText(/inventory|available|rate/i).first()).toBeVisible();
-  });
-
-  test('manager bookings list loads', async ({ page }) => {
-    await login(page, ACCOUNTS.manager);
-    await page.goto('/manager/bookings').catch(() => undefined);
-    await expect(page.getByText(/bookings|check-in|no bookings/i).first()).toBeVisible();
-  });
+test('manager views charts and persists an inventory rate through the calendar', async ({ page }) => {
+  await login(page, ACCOUNTS.manager);
+  await expect(page.getByRole('heading', { name: 'Property manager' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Inventory calendar' })).toBeVisible();
+  await capture(page, '08-manager');
+  await page.getByRole('tab', { name: 'Inventory calendar' }).click();
+  const cell = page.getByRole('button', { name: /^Edit .*rooms at/ }).first();
+  await expect(cell).toBeVisible();
+  await capture(page, '09-inventory');
+  await cell.click();
+  const rate = page.getByLabel('Nightly rate', { exact: true });
+  const initialRate = await rate.inputValue();
+  await rate.fill(String(Number(initialRate) + 50));
+  const saved = page.waitForResponse((r) => r.url().endsWith('/api/v1/manager/inventory') && r.request().method() === 'PATCH');
+  await page.getByRole('button', { name: 'Save inventory' }).click();
+  expect((await saved).ok()).toBe(true);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await cell.click();
+  await expect(rate).toHaveValue(String(Number(initialRate) + 50));
 });

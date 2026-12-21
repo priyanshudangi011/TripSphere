@@ -1,9 +1,10 @@
 'use client';
 import React, { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AlertTriangle, Building2, Download, IndianRupee, RefreshCw, Users } from 'lucide-react';
 import { AUDIT_SEED, DESTINATIONS, PROPERTIES, inr, inr2, prettyDate, seedUsers, type Booking, type PlatformUser, type Role } from '@/lib/data';
-import { getBookings, mutate, saveBookings } from '@/lib/api';
+import { apiFetch, getBookings, mutate, normalizeBooking, normalizeProperty, saveBookings } from '@/lib/api';
 import { useApp, useLocalState } from '@/lib/store';
 import { Badge, Btn, Card, Field, PageHead, RoleGate, StatCard, StatusBadge, Table, Tabs, Td, downloadFile, inputCls, maskEmail } from '@/components/ui';
 
@@ -14,8 +15,8 @@ interface Incident { id: string; title: string; severity: 'Low' | 'Medium' | 'Hi
 export default function AdminPage() {
   const { auth, toast } = useApp();
   const [tab, setTab] = useState<'overview' | 'properties' | 'users' | 'money' | 'ops' | 'audit' | 'settings'>('overview');
-  const [bookings, setBookings] = useState<Booking[]>([]);
-  const [users, setUsers] = useLocalState<PlatformUser[]>('ts_users', seedUsers);
+  const [demoBookings, setBookings] = useState<Booking[]>([]);
+  const [demoUsers, setUsers] = useLocalState<PlatformUser[]>('ts_users', seedUsers);
   const [approvals, setApprovals] = useLocalState<Record<string, string>>('ts_approvals', () => ({}));
   const [jobs, setJobs] = useLocalState<Job[]>('ts_jobs', () => [
     { id: 'job-1', name: 'hold-expiry-sweeper', schedule: 'every 60s', status: 'Healthy', lastRun: '42s ago' },
@@ -31,12 +32,28 @@ export default function AdminPage() {
   ]);
   const [settings, setSettings] = useLocalState('ts_admin_settings', () => ({ holdTtl: 600, maintenance: false, signups: true }));
 
-  useEffect(() => { setBookings(getBookings()); }, []);
+  const live = auth?.role === 'PLATFORM_ADMIN' && !auth.demo;
+  const usersQuery = useQuery({ queryKey: ['admin-users', auth?.token], enabled: live,
+    queryFn: () => apiFetch<Array<Omit<PlatformUser, 'status' | 'joined'> & { createdAt?: string }>>('/admin/users') });
+  const propertiesQuery = useQuery({ queryKey: ['admin-properties', auth?.token], enabled: live,
+    queryFn: () => apiFetch<any[]>('/admin/properties') });
+  const bookingsQuery = useQuery({ queryKey: ['admin-bookings', auth?.token], enabled: live,
+    queryFn: async () => (await apiFetch<any[]>('/support/reservations')).map(normalizeBooking) });
+  const bookings = live ? bookingsQuery.data ?? [] : demoBookings;
+  const users: PlatformUser[] = live ? (usersQuery.data ?? []).map((u) => ({
+    ...u, status: 'Active', joined: u.createdAt ?? '',
+  })) : demoUsers;
+  const properties = live ? (propertiesQuery.data ?? []).map((p) => ({
+    ...normalizeProperty(p),
+    approval: p.approvalStatus === 'APPROVED' ? 'Approved' : p.approvalStatus === 'REJECTED' ? 'Suspended' : 'Pending',
+  })) : PROPERTIES;
+  useEffect(() => { if (auth?.demo) setBookings(getBookings()); }, [auth?.demo]);
   const gmv = bookings.filter((b) => b.status !== 'CANCELLED').reduce((s, b) => s + b.total, 0);
   const refunds = bookings.reduce((s, b) => s + (b.refund || 0), 0);
-  const trend = useMemo(() => ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].map((m, i) => ({
-    month: m, gmv: Math.round(gmv / 6 * (0.68 + i * 0.12)), bookings: 120 + i * 34, cancellations: 9 + (i % 3) * 4,
-  })), [gmv]);
+  const trend = useMemo(() => [...new Set(bookings.map((b) => b.checkIn.slice(0, 7)))].sort().map((month) => {
+    const rows = bookings.filter((b) => b.checkIn.startsWith(month));
+    return { month, gmv: rows.filter((b) => b.status !== 'CANCELLED').reduce((total, b) => total + b.total, 0) };
+  }), [bookings]);
   const byDest = useMemo(() => DESTINATIONS.map((d) => ({
     name: d.name.replace(/ \(.*\)/, ''), properties: PROPERTIES.filter((p) => p.destinationId === d.id).length,
     revenue: bookings.filter((b) => PROPERTIES.find((p) => p.id === b.propertyId)?.destinationId === d.id).reduce((s, b) => s + b.total, 0),
@@ -47,10 +64,15 @@ export default function AdminPage() {
 
   if (!auth || auth.role !== 'PLATFORM_ADMIN') return <RoleGate role="PLATFORM_ADMIN" title="Platform admin" />;
 
-  const approvalOf = (id: string, fallback?: string) => approvals[id] || fallback || 'Approved';
+  const approvalOf = (id: string, fallback?: string) => (live ? fallback : approvals[id] || fallback) || 'Approved';
   const setApproval = async (id: string, value: string) => {
-    setApprovals({ ...approvals, [id]: value });
-    await mutate(`/admin/properties/${id}/approval`, { method: 'PATCH', body: JSON.stringify({ approval: value }) });
+    if (live) {
+      const result = await mutate(`/admin/properties/${id}/approval`, { method: 'PATCH', body: JSON.stringify({
+        status: value === 'Suspended' ? 'REJECTED' : value.toUpperCase(),
+      }) });
+      if (!result.ok) { toast(result.error ?? 'Approval update failed', 'error'); return; }
+      await propertiesQuery.refetch();
+    } else setApprovals({ ...approvals, [id]: value });
     toast(`${id} marked ${value}`);
   };
   const exportReport = () => downloadFile('tripsphere-platform-report.csv',
@@ -69,7 +91,7 @@ export default function AdminPage() {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard label="GMV (demo bookings)" value={inr(gmv)} sub={`${bookings.length} reservations`} icon={<IndianRupee className="h-5 w-5" />} />
           <StatCard label="Refunds issued" value={inr(refunds)} sub="sandbox ledger" icon={<RefreshCw className="h-5 w-5" />} />
-          <StatCard label="Properties" value={PROPERTIES.length} sub={`${PROPERTIES.filter((p) => approvalOf(p.id, p.approval) === 'Pending').length} pending approval`} icon={<Building2 className="h-5 w-5" />} />
+          <StatCard label="Properties" value={properties.length} sub={`${properties.filter((p) => approvalOf(p.id, p.approval) === 'Pending').length} pending approval`} icon={<Building2 className="h-5 w-5" />} />
           <StatCard label="Users" value={users.length} sub={`${users.filter((u) => u.status === 'Active').length} active`} icon={<Users className="h-5 w-5" />} />
         </div>
         <div className="grid gap-5 xl:grid-cols-3">
@@ -100,7 +122,7 @@ export default function AdminPage() {
 
       {tab === 'properties' && <div className="mt-6">
         <Table head={['Property', 'Destination', 'Partner', 'Rating', 'From', 'Approval workflow']}>
-          {PROPERTIES.map((p) => { const approval = approvalOf(p.id, p.approval); return (
+          {properties.map((p) => { const approval = approvalOf(p.id, p.approval); return (
             <tr key={p.id}><Td className="font-semibold">{p.name}<span className="block text-xs font-normal text-navy-400">{p.id} · {p.type} · {p.stars}★</span></Td>
               <Td>{p.city}</Td><Td>{p.id <= 'prop-08' ? 'Meera Kapoor' : 'Partner ' + p.id.slice(5)}</Td><Td>{p.rating.toFixed(1)}</Td><Td>{inr(p.price)}</Td>
               <Td><span className="flex flex-wrap items-center gap-1.5"><StatusBadge status={approval} />
@@ -114,7 +136,16 @@ export default function AdminPage() {
         <Table head={['User', 'Email', 'Role', 'Status', 'Joined', 'Actions']}>
           {users.map((u) => <tr key={u.id}><Td className="font-semibold">{u.name}</Td><Td>{maskEmail(u.email)}<span className="block text-xs text-navy-400">{u.email}</span></Td>
             <Td><select aria-label={`Role for ${u.name}`} value={u.role} className={`${inputCls} w-auto py-2`}
-              onChange={async (e) => { const role = e.target.value as Role; setUsers(users.map((x) => x.id === u.id ? { ...x, role } : x)); await mutate(`/admin/users/${u.id}/role`, { method: 'PATCH', body: JSON.stringify({ role }) }); toast(`${u.name} is now ${role.replace(/_/g, ' ')}`); }}>
+              disabled={u.email === auth.email}
+              onChange={async (e) => {
+                const role = e.target.value as Role;
+                if (live) {
+                  const result = await mutate(`/admin/users/${u.id}/role`, { method: 'PATCH', body: JSON.stringify({ role }) });
+                  if (!result.ok) { toast(result.error ?? 'Role update failed', 'error'); return; }
+                  await usersQuery.refetch();
+                } else setUsers(users.map((x) => x.id === u.id ? { ...x, role } : x));
+                toast(`${u.name} is now ${role.replace(/_/g, ' ')}`);
+              }}>
               {ROLES.map((r) => <option key={r} value={r}>{r.replace(/_/g, ' ')}</option>)}</select></Td>
             <Td><StatusBadge status={u.status} /></Td><Td>{prettyDate(u.joined)}</Td>
             <Td><Btn variant="secondary" className="px-3 py-1.5" onClick={() => { setUsers(users.map((x) => x.id === u.id ? { ...x, status: x.status === 'Active' ? 'Suspended' as const : 'Active' as const } : x)); toast(`${u.name} ${u.status === 'Active' ? 'suspended' : 'reactivated'}`, 'info'); }}>{u.status === 'Active' ? 'Suspend' : 'Reactivate'}</Btn></Td></tr>)}

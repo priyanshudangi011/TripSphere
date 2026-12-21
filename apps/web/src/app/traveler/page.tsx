@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { zodResolver } from '../login/zodResolver';
 import { Bell, CalendarDays, Download, Heart, Receipt, Settings, Briefcase, XCircle } from 'lucide-react';
 import { NOTIFICATIONS_SEED, cancellationCalc, inr, inr2, prettyDate, propertyById, todayIso, type Booking } from '@/lib/data';
-import { getBookings, getWithFallback, mutate, saveBookings } from '@/lib/api';
+import { apiFetch, getBookings, mutate, normalizeBooking, saveBookings } from '@/lib/api';
 import { useApp, useLocalState } from '@/lib/store';
 import { Badge, Btn, Card, EmptyState, Field, Modal, PageHead, PropertyCard, RoleGate, StatusBadge, Table, Tabs, Td, downloadFile, inputCls } from '@/components/ui';
 
@@ -23,11 +23,15 @@ export default function TravelerPage() {
   const [notifications, setNotifications] = useLocalState('ts_notifications', () => NOTIFICATIONS_SEED);
   const form = useForm<ProfileForm>({ resolver: zodResolver(profileSchema), defaultValues: { name: 'Aarav Mehta', email: 'traveler@tripsphere.demo', phone: '+91 98765 43210', city: 'Pune', newsletter: true } });
 
-  useEffect(() => { setBookings(getBookings()); }, []);
-  // Try live API for "my reservations"; local bookings remain the demo source of truth.
-  useQuery({ queryKey: ['mine'], queryFn: () => getWithFallback('/reservations/mine', () => null), enabled: !!auth && !auth.demo });
-
-  const mine = useMemo(() => bookings.filter((b) => b.email === (auth?.email || 'traveler@tripsphere.demo') || b.guestName === auth?.name), [bookings, auth]);
+  useEffect(() => { if (auth?.demo) setBookings(getBookings()); }, [auth?.demo]);
+  const trips = useQuery({
+    queryKey: ['itinerary', auth?.token],
+    queryFn: async () => (await apiFetch<any[]>('/itinerary/mine')).map(normalizeBooking),
+    enabled: auth?.role === 'TRAVELER' && !auth.demo,
+  });
+  const mine = useMemo(() => auth?.demo
+    ? bookings.filter((b) => b.email === auth.email || b.guestName === auth.name)
+    : trips.data ?? [], [bookings, auth, trips.data]);
   const upcoming = mine.filter((b) => ['CONFIRMED', 'CHECKED_IN', 'PENDING_PAYMENT'].includes(b.status));
   const completed = mine.filter((b) => ['COMPLETED', 'CHECKED_OUT'].includes(b.status));
   const cancelled = mine.filter((b) => b.status === 'CANCELLED');
@@ -36,11 +40,19 @@ export default function TravelerPage() {
 
   const persist = (next: Booking[]) => { setBookings(next); saveBookings(next); };
   const doCancel = async (b: Booking) => {
-    const calc = cancellationCalc(b.checkIn, b.roomTotal, b.total);
-    await mutate(`/reservations/${b.id}/cancel`, { method: 'POST', body: '{}' });
-    persist(bookings.map((x) => x.id === b.id ? { ...x, status: 'CANCELLED' as const, cancellationFee: calc.fee, refund: calc.refund } : x));
+    let refund: number;
+    if (auth.demo) {
+      const calc = cancellationCalc(b.checkIn, b.roomTotal, b.total);
+      refund = calc.refund;
+      persist(bookings.map((x) => x.id === b.id ? { ...x, status: 'CANCELLED' as const, cancellationFee: calc.fee, refund } : x));
+    } else {
+      const result = await mutate(`/reservations/${b.id}/cancel`, { method: 'POST', body: '{}' });
+      if (!result.ok) { toast(result.error ?? 'Cancellation failed', 'error'); return; }
+      refund = (result.data.refund?.amountPaise ?? 0) / 100;
+      await trips.refetch();
+    }
     setCancelling(null); setDetail(null);
-    toast(`Booking ${b.reference} cancelled. Refund of ${inr(calc.refund)} queued to sandbox card.`);
+    toast(`Booking ${b.reference} cancelled. Sandbox refund: ${inr(refund)}.`);
   };
   const confirmationText = (b: Booking) => [
     'TripSphere — Booking confirmation (synthetic demo)', '='.repeat(52), `Reference: ${b.reference}`,
@@ -88,6 +100,7 @@ export default function TravelerPage() {
       ]} />
 
       <div className="mt-6">
+        {trips.isError && <p role="alert" className="mb-4 text-sm text-red-700">Trips could not be loaded. <button className="underline" onClick={() => trips.refetch()}>Retry</button></p>}
         {tab === 'trips' && <div className="space-y-10">
           <section><h2 className="mb-4 text-xl font-extrabold text-navy-950 dark:text-white">Upcoming trips</h2><TripList list={upcoming} empty="No upcoming trips. Your next synthetic getaway is one search away." /></section>
           <section><h2 className="mb-4 text-xl font-extrabold text-navy-950 dark:text-white">Completed</h2><TripList list={completed} empty="Completed stays will appear here after checkout." /></section>

@@ -1,21 +1,38 @@
 'use client';
 import React, { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ArrowUpCircle, Plus, Search, Trash2 } from 'lucide-react';
 import { AUDIT_SEED, cancellationCalc, inr, inr2, prettyDate, seedCases, todayIso, type Booking, type SupportCase } from '@/lib/data';
-import { getBookings, mutate, saveBookings } from '@/lib/api';
+import { apiFetch, getBookings, mutate, normalizeBooking, saveBookings } from '@/lib/api';
 import { useApp, useLocalState } from '@/lib/store';
 import { Badge, Btn, Card, EmptyState, Field, PageHead, RoleGate, StatCard, StatusBadge, Table, Tabs, Td, cx, inputCls, maskEmail, maskPhone } from '@/components/ui';
 
 export default function SupportPage() {
   const { auth, toast } = useApp();
   const [tab, setTab] = useState<'lookup' | 'cases' | 'recon' | 'queue' | 'audit'>('lookup');
-  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [demoBookings, setBookings] = useState<Booking[]>([]);
   const [query, setQuery] = useState(''); const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [cases, setCases] = useLocalState<SupportCase[]>('ts_cases', seedCases);
+  const [demoCases, setCases] = useLocalState<SupportCase[]>('ts_cases', seedCases);
   const [caseForm, setCaseForm] = useState({ subject: '', reference: '', guest: '', priority: 'Medium' as SupportCase['priority'] });
   const [note, setNote] = useState(''); const [auditExtra, setAuditExtra] = useLocalState<string[]>('ts_support_audit', () => []);
 
-  useEffect(() => { setBookings(getBookings()); }, []);
+  const live = auth?.role === 'SUPPORT_AGENT' && !auth.demo;
+  const reservationQuery = useQuery({ queryKey: ['support-reservations', auth?.token], enabled: live,
+    queryFn: async () => (await apiFetch<any[]>('/support/reservations')).map(normalizeBooking) });
+  const caseQuery = useQuery({ queryKey: ['support-cases', auth?.token], enabled: live,
+    queryFn: () => apiFetch<any[]>('/support/cases') });
+  const bookings = live ? reservationQuery.data ?? [] : demoBookings;
+  const cases: SupportCase[] = live ? (caseQuery.data ?? []).map((item) => {
+    const booking = bookings.find((b) => b.id === item.reservationId);
+    return {
+      id: item.id, reference: booking?.reference ?? '', subject: item.subject, guest: booking?.guestName ?? '',
+      status: item.status === 'OPEN' ? 'Open' : item.status === 'IN_PROGRESS' ? 'In progress' : 'Resolved',
+      priority: item.priority === 'HIGH' ? 'High' : item.priority === 'LOW' ? 'Low' : 'Medium',
+      assignee: item.assigneeId === 'user-3' ? auth.name : 'Unassigned',
+      createdAt: item.createdAt, notes: item.description ? [item.description] : [],
+    };
+  }) : demoCases;
+  useEffect(() => { if (auth?.demo) setBookings(getBookings()); }, [auth?.demo]);
   const results = useMemo(() => bookings.filter((b) => !query.trim() ||
     `${b.reference} ${b.guestName} ${b.email} ${b.propertyName} ${b.city}`.toLowerCase().includes(query.toLowerCase())), [bookings, query]);
   const selected = bookings.find((b) => b.id === selectedId) || results[0];
@@ -25,8 +42,14 @@ export default function SupportPage() {
   const persist = (next: Booking[]) => { setBookings(next); saveBookings(next); };
   const logAudit = (entry: string) => setAuditExtra([`${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC · ${auth.email} · ${entry}`, ...auditExtra]);
   const refundAssist = async (b: Booking) => {
+    if (live) {
+      const result = await mutate(`/support/reservations/${b.id}/refund-request`, { method: 'POST', body: '{}' });
+      if (!result.ok) { toast(result.error ?? 'Refund request failed', 'error'); return; }
+      await caseQuery.refetch();
+      toast(`Refund request opened for ${b.reference}`);
+      return;
+    }
     const calc = cancellationCalc(b.checkIn, b.roomTotal, b.total);
-    await mutate(`/support/reservations/${b.id}/refund-request`, { method: 'POST', body: '{}' });
     persist(bookings.map((x) => x.id === b.id ? { ...x, status: 'CANCELLED' as const, cancellationFee: calc.fee, refund: calc.refund } : x));
     logAudit(`refund.requested ${b.reference} ${inr(calc.refund)}`);
     toast(`Refund of ${inr(calc.refund)} queued for ${b.reference} (fee ${inr(calc.fee)})`);
@@ -106,7 +129,18 @@ export default function SupportPage() {
             {c.notes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-navy-600 dark:text-navy-200">{c.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <select aria-label={`Status for case ${c.subject}`} value={c.status} className={`${inputCls} w-auto py-2`}
-                onChange={async (e) => { const status = e.target.value as SupportCase['status']; setCases(cases.map((x) => x.id === c.id ? { ...x, status } : x)); await mutate(`/support/cases/${c.id}`, { method: 'PATCH', body: JSON.stringify({ status }) }); toast(`Case marked ${status}`); }}>
+                onChange={async (e) => {
+                  const status = e.target.value as SupportCase['status'];
+                  if (live) {
+                    const result = await mutate(`/support/cases/${c.id}`, { method: 'PATCH', body: JSON.stringify({
+                      status: status === 'Escalated' ? 'IN_PROGRESS' : status.toUpperCase().replace(' ', '_'),
+                      ...(status === 'Escalated' ? { priority: 'HIGH' } : {}),
+                    }) });
+                    if (!result.ok) { toast(result.error ?? 'Case update failed', 'error'); return; }
+                    await caseQuery.refetch();
+                  } else setCases(cases.map((x) => x.id === c.id ? { ...x, status } : x));
+                  toast(`Case marked ${status}`);
+                }}>
                 {['Open', 'In progress', 'Escalated', 'Resolved'].map((s) => <option key={s}>{s}</option>)}</select>
               <Btn variant="secondary" onClick={() => escalate(c)}><ArrowUpCircle className="h-4 w-4" /> Escalate</Btn>
               <button aria-label={`Delete case ${c.subject}`} onClick={() => { setCases(cases.filter((x) => x.id !== c.id)); toast('Case deleted', 'info'); }} className="rounded-full p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-950"><Trash2 className="h-4 w-4" /></button>
@@ -122,8 +156,17 @@ export default function SupportPage() {
           <form className="mt-4 space-y-3" onSubmit={async (e) => {
             e.preventDefault(); if (!caseForm.subject.trim()) return;
             const c: SupportCase = { id: `case-${Date.now()}`, ...caseForm, status: 'Open', assignee: auth.name, createdAt: todayIso(), notes: [] };
-            setCases([c, ...cases]); setCaseForm({ subject: '', reference: '', guest: '', priority: 'Medium' });
-            await mutate('/support/cases', { method: 'POST', body: JSON.stringify(c) }); toast('Support case created');
+            if (live) {
+              const booking = bookings.find((b) => b.reference === caseForm.reference.trim());
+              if (caseForm.reference.trim() && !booking) { toast('Booking reference was not found', 'error'); return; }
+              const result = await mutate('/support/cases', { method: 'POST', body: JSON.stringify({
+                subject: c.subject, reservationId: booking?.id, priority: c.priority.toUpperCase(),
+              }) });
+              if (!result.ok) { toast(result.error ?? 'Case creation failed', 'error'); return; }
+              await caseQuery.refetch();
+            } else setCases([c, ...cases]);
+            setCaseForm({ subject: '', reference: '', guest: '', priority: 'Medium' });
+            toast('Support case created');
           }}>
             <Field label="Subject"><input required value={caseForm.subject} onChange={(e) => setCaseForm({ ...caseForm, subject: e.target.value })} placeholder="e.g. Late checkout request" className={inputCls} aria-label="Case subject" /></Field>
             <Field label="Booking reference"><input value={caseForm.reference} onChange={(e) => setCaseForm({ ...caseForm, reference: e.target.value })} placeholder="TS-…" className={inputCls} aria-label="Booking reference" /></Field>

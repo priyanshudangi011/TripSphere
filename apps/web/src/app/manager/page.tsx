@@ -1,17 +1,16 @@
 'use client';
 import React, { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AlertTriangle, BedDouble, Bell, CalendarRange, Download, IndianRupee, LogIn, LogOut, Percent, Plus, Trash2, Users } from 'lucide-react';
 import { NOTIFICATIONS_SEED, PROPERTIES, addDays, inr, prettyDate, todayIso, type Booking } from '@/lib/data';
-import { getBookings, mutate, saveBookings } from '@/lib/api';
+import { apiFetch, getBookings, mutate, normalizeBooking, normalizeProperty, saveBookings } from '@/lib/api';
 import { useApp, useLocalState } from '@/lib/store';
 import { Badge, Btn, Card, EmptyState, Field, Modal, PageHead, RoleGate, StatCard, StatusBadge, Table, Tabs, Td, cx, downloadFile, inputCls } from '@/components/ui';
 
 interface RatePlan { id: string; name: string; propertyId: string; adjustment: number; minStay: number; refundable: boolean }
 interface Promo { id: string; code: string; discount: number; cap: number; active: boolean }
 type InvOverride = Record<string, { available: number; rate: number }>;
-
-const MANAGED = PROPERTIES.slice(0, 8); // prop-01..prop-08 per CONTRACT
 
 export default function ManagerPage() {
   const { auth, toast } = useApp();
@@ -33,42 +32,69 @@ export default function ManagerPage() {
   const [promoForm, setPromoForm] = useState({ code: '', discount: 10, cap: 3000 });
   const [settings, setSettings] = useLocalState('ts_manager_settings', () => ({ autoConfirm: true, overbookGuard: true, emailAlerts: true }));
 
-  useEffect(() => { setBookings(getBookings()); }, []);
+  const live = auth?.role === 'PROPERTY_MANAGER' && !auth.demo;
+  const managed = useQuery({ queryKey: ['manager-properties', auth?.token], enabled: live,
+    queryFn: async () => (await apiFetch<any[]>('/manager/properties')).map(normalizeProperty) });
+  const reservations = useQuery({ queryKey: ['manager-bookings', auth?.token], enabled: live,
+    queryFn: async () => (await apiFetch<any[]>('/manager/bookings')).map(normalizeBooking) });
+  const dashboard = useQuery({ queryKey: ['manager-dashboard', auth?.token], enabled: live,
+    queryFn: () => apiFetch<{ revenue: number; occupancyNext7Days: number }>('/manager/dashboard') });
+  const inventory = useQuery({ queryKey: ['manager-inventory', auth?.token, invProp], enabled: live,
+    queryFn: () => apiFetch<{ roomTypes: Array<{ roomTypeId: string; nights: Array<{ date: string; available: number; rate: number }> }> }>(`/manager/inventory?propertyId=${encodeURIComponent(invProp)}`) });
+  const MANAGED = live ? managed.data ?? [] : PROPERTIES.slice(0, 8);
+  const invProperty = MANAGED.find((p) => p.id === invProp) || MANAGED[0];
+  useEffect(() => { if (auth?.demo) setBookings(getBookings()); }, [auth?.demo]);
   const managedIds = MANAGED.map((p) => p.id);
-  const myBookings = bookings.filter((b) => managedIds.includes(b.propertyId));
+  const myBookings = live ? reservations.data ?? [] : bookings.filter((b) => managedIds.includes(b.propertyId));
   const active = myBookings.filter((b) => ['CONFIRMED', 'CHECKED_IN'].includes(b.status));
-  const revenue = myBookings.filter((b) => b.status !== 'CANCELLED').reduce((s, b) => s + b.total, 0);
+  const revenue = dashboard.data?.revenue ?? myBookings.reduce((s, b) => s + b.paid - (b.refund ?? 0), 0);
   const roomNights = Math.max(1, active.reduce((s, b) => s + Math.max(1, (Date.parse(b.checkOut) - Date.parse(b.checkIn)) / 86400000), 0));
-  const occupancy = Math.round(MANAGED.reduce((s, p) => s + p.occupancy, 0) / MANAGED.length * 100);
+  const occupancy = Math.round((dashboard.data?.occupancyNext7Days ?? 0) * 100);
   const arrivals = myBookings.filter((b) => b.checkIn === todayIso() || b.checkIn === addDays(todayIso(), 1));
   const departures = myBookings.filter((b) => b.checkOut === todayIso() || b.status === 'CHECKED_IN');
   const cancelRate = myBookings.length ? Math.round(myBookings.filter((b) => b.status === 'CANCELLED').length / myBookings.length * 100) : 0;
   const availableRooms = MANAGED.reduce((s, p) => s + p.rooms.reduce((a, r) => a + r.available, 0), 0);
 
-  const chartData = useMemo(() => ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].map((m, i) => ({
-    month: m, revenue: Math.round(revenue / 6 * (0.72 + i * 0.11)), occupancy: Math.min(94, occupancy - 14 + i * 4), bookings: 18 + i * 5 + (i % 2) * 3,
-  })), [revenue, occupancy]);
-  const dailyData = useMemo(() => Array.from({ length: 14 }, (_, i) => ({
-    day: prettyDate(addDays(todayIso(), i)).slice(0, 6), occupancy: 48 + ((i * 13) % 42), arrivals: 2 + ((i * 7) % 9),
-  })), []);
+  const chartData = useMemo(() => [...new Set(myBookings.map((b) => b.checkIn.slice(0, 7)))].sort().map((month) => {
+    const stays = myBookings.filter((b) => b.checkIn.startsWith(month));
+    return { month, revenue: stays.reduce((sum, b) => sum + b.paid - (b.refund ?? 0), 0), bookings: stays.length };
+  }), [myBookings]);
+  const dailyData = Array.from({ length: 14 }, (_, i) => {
+    const date = addDays(todayIso(), i);
+    return {
+      day: prettyDate(date).slice(0, 6),
+      occupancy: availableRooms ? Math.round(100 * myBookings.filter((b) =>
+        ['CONFIRMED', 'CHECKED_IN'].includes(b.status) && b.checkIn <= date && date < b.checkOut)
+        .reduce((sum, b) => sum + b.rooms, 0) / availableRooms) : 0,
+      arrivals: myBookings.filter((b) => b.status === 'CONFIRMED' && b.checkIn === date).length,
+    };
+  });
 
   if (!auth || auth.role !== 'PROPERTY_MANAGER') return <RoleGate role="PROPERTY_MANAGER" title="Property manager workspace" />;
+  if (!invProperty) return <div className="mx-auto max-w-6xl px-6 py-10"><PageHead title="Property manager" sub={managed.isError ? 'Properties could not be loaded.' : 'Loading assigned properties…'} /></div>;
 
   const persistBookings = (next: Booking[]) => { setBookings(next); saveBookings(next); };
   const bookingAction = async (b: Booking, action: 'check-in' | 'check-out') => {
-    await mutate(`/manager/bookings/${b.id}/${action}`, { method: 'POST', body: '{}' });
-    persistBookings(bookings.map((x) => x.id === b.id ? { ...x, status: action === 'check-in' ? 'CHECKED_IN' as const : 'CHECKED_OUT' as const } : x));
+    if (live) {
+      const result = await mutate(`/manager/bookings/${b.id}/${action}`, { method: 'POST', body: '{}' });
+      if (!result.ok) { toast(result.error ?? 'Booking update failed', 'error'); return; }
+      await reservations.refetch();
+    } else persistBookings(bookings.map((x) => x.id === b.id ? { ...x, status: action === 'check-in' ? 'CHECKED_IN' as const : 'CHECKED_OUT' as const } : x));
     toast(`${b.guestName} ${action === 'check-in' ? 'checked in' : 'checked out'} (${b.reference})`);
   };
 
-  const invProperty = MANAGED.find((p) => p.id === invProp) || MANAGED[0];
   const invRoomObj = invProperty.rooms.find((r) => r.id === invRoom) || invProperty.rooms[0];
   const invDays = Array.from({ length: 14 }, (_, i) => addDays(todayIso(), i));
-  const cellValue = (date: string) => inv[`${invProperty.id}|${invRoomObj.id}|${date}`] || { available: invRoomObj.available, rate: invRoomObj.basePrice };
+  const cellValue = (date: string) => (live
+    ? inventory.data?.roomTypes.find((room) => room.roomTypeId === invRoomObj.id)?.nights.find((night) => night.date === date)
+    : inv[`${invProperty.id}|${invRoomObj.id}|${date}`]) || { available: invRoomObj.available, rate: invRoomObj.basePrice };
   const saveCell = async () => {
     if (!cell) return;
-    setInv({ ...inv, [`${invProperty.id}|${invRoomObj.id}|${cell.date}`]: { available: cell.available, rate: cell.rate } });
-    await mutate('/manager/inventory', { method: 'PATCH', body: JSON.stringify({ propertyId: invProperty.id, roomTypeId: invRoomObj.id, date: cell.date, available: cell.available, rate: cell.rate }) });
+    if (live) {
+      const result = await mutate('/manager/inventory', { method: 'PATCH', body: JSON.stringify({ propertyId: invProperty.id, roomTypeId: invRoomObj.id, date: cell.date, available: cell.available, rate: cell.rate }) });
+      if (!result.ok) { toast(result.error ?? 'Inventory update failed', 'error'); return; }
+      await inventory.refetch();
+    } else setInv({ ...inv, [`${invProperty.id}|${invRoomObj.id}|${cell.date}`]: { available: cell.available, rate: cell.rate } });
     toast(`Inventory updated for ${prettyDate(cell.date)}: ${cell.available} rooms @ ${inr(cell.rate)}`);
     setCell(null);
   };

@@ -2,9 +2,10 @@
 FROM node:22-alpine AS build
 WORKDIR /repo/apps/web
 ARG NEXT_PUBLIC_API_URL=http://localhost:4100/api/v1
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_TELEMETRY_DISABLED=1
+ARG NEXT_PUBLIC_PRIVATE_EVALUATOR=false
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_PUBLIC_PRIVATE_EVALUATOR=$NEXT_PUBLIC_PRIVATE_EVALUATOR NEXT_TELEMETRY_DISABLED=1
 COPY apps/web/package.json apps/web/package-lock.json* ./
-RUN npm install --no-audit --no-fund
+RUN npm ci --no-audit --no-fund
 COPY apps/web ./
 RUN npm run build
 FROM node:22-alpine

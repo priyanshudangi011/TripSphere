@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { zodResolver } from '../login/zodResolver';
 import { AlertTriangle, CalendarDays, CheckCircle2, CreditCard, Loader2, Lock, PartyPopper, RefreshCw, Timer } from 'lucide-react';
 import { addDays, inr, inr2, prettyDate, propertyById, quoteFor, todayIso, type Booking } from '@/lib/data';
-import { apiFetch, getBookings, saveBookings } from '@/lib/api';
+import { apiFetch, getBookings, normalizeBooking, normalizeProperty, OFFLINE_DEMO, saveBookings } from '@/lib/api';
 import { useApp } from '@/lib/store';
 import { Badge, Btn, Card, DemoModePill, EmptyState, Field, downloadFile, inputCls } from '@/components/ui';
 
@@ -21,10 +21,17 @@ const guestSchema = z.object({
 type GuestForm = z.infer<typeof guestSchema>;
 
 interface Hold { id: string; expiresAt: number; fromApi: boolean }
+interface ServerQuote {
+  total: number; roomSubtotal: number; discount: number; promoCode: string | null;
+  taxes: number; serviceFee: number; nightCount: number;
+  nights: { date: string; adjustedPaise: number; extraGuestPaise: number }[];
+}
 
 function CheckoutInner() {
   const sp = useSearchParams(); const { auth, toast } = useApp();
-  const property = propertyById(sp.get('propertyId') || 'prop-01') || propertyById('prop-01')!;
+  const propertyId = sp.get('propertyId') || 'prop-01';
+  const [liveProperty, setLiveProperty] = useState<ReturnType<typeof normalizeProperty> | null>(null);
+  const property = liveProperty?.id === propertyId ? liveProperty : propertyById(propertyId) || propertyById('prop-01')!;
   const room = property.rooms.find((r) => r.id === sp.get('roomId')) || property.rooms[0];
   const checkIn = sp.get('checkIn') || addDays(todayIso(), 7);
   const checkOut = sp.get('checkOut') || addDays(todayIso(), 9);
@@ -32,6 +39,7 @@ function CheckoutInner() {
 
   const [step, setStep] = useState(1);
   const [hold, setHold] = useState<Hold | null>(null);
+  const [serverQuote, setServerQuote] = useState<ServerQuote | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [simulate, setSimulate] = useState<'success' | 'failure'>('success');
   const [paying, setPaying] = useState(false);
@@ -44,21 +52,41 @@ function CheckoutInner() {
     defaultValues: { name: auth?.name || '', email: auth?.email || '', phone: '', requests: '', promo: (sp.get('promo') || '').toUpperCase() },
   });
   const promo = form.watch('promo');
-  const quote = useMemo(() => quoteFor(property, room, checkIn, checkOut, guests, rooms, promo), [property, room, checkIn, checkOut, guests, rooms, promo]);
+  const estimate = useMemo(() => quoteFor(property, room, checkIn, checkOut, guests, rooms, promo), [property, room, checkIn, checkOut, guests, rooms, promo]);
+  const quote = serverQuote ? {
+    ...estimate, total: serverQuote.total, roomTotal: serverQuote.roomSubtotal, discount: serverQuote.discount,
+    promoApplied: serverQuote.promoCode ?? undefined, taxes: serverQuote.taxes, serviceFee: serverQuote.serviceFee,
+    nightCount: serverQuote.nightCount, nights: serverQuote.nights.map((night) => ({
+      date: night.date, rate: night.adjustedPaise / 100, notes: [],
+    })),
+    extraGuestFee: serverQuote.nights.reduce((total, night) => total + night.extraGuestPaise / 100, 0),
+  } : estimate;
   const expired = hold !== null && secondsLeft <= 0 && !confirmation;
+
+  useEffect(() => {
+    let current = true;
+    apiFetch(`/properties/${encodeURIComponent(propertyId)}?checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}`)
+      .then((data) => { if (current) setLiveProperty(normalizeProperty(data)); })
+      .catch(() => { if (current && !OFFLINE_DEMO) setPayError('Stay details are temporarily unavailable.'); });
+    return () => { current = false; };
+  }, [propertyId, checkIn, checkOut]);
 
   async function createHold() {
     if (creatingHold.current) return; creatingHold.current = true;
+    setPayError(null);
     try {
-      // Server hold when signed in against the live API; local 10-minute hold otherwise.
       if (auth && !auth.demo) {
-        const data: any = await apiFetch('/holds', { method: 'POST', body: JSON.stringify({ propertyId: property.id, roomTypeId: room.id, checkIn, checkOut, guests, rooms }) });
-        const h = data?.hold ?? data;
-        const expiresAt = h?.expiresAt ? Date.parse(h.expiresAt) : Date.now() + 600_000;
-        setHold({ id: String(h?.id || `hold-${Date.now()}`), expiresAt, fromApi: true });
-      } else throw new Error('demo hold');
-    } catch {
-      setHold({ id: `hold-local-${Date.now()}`, expiresAt: Date.now() + 600_000, fromApi: false });
+        const h = await apiFetch<{ id: string; expiresAt: string; quote: ServerQuote }>('/holds', {
+          method: 'POST', body: JSON.stringify({ propertyId, roomTypeId: room.id, checkIn, checkOut, guests, rooms, promoCode: promo?.trim() || null }),
+        });
+        setServerQuote(h.quote);
+        setHold({ id: h.id, expiresAt: Date.parse(h.expiresAt), fromApi: true });
+      } else if (OFFLINE_DEMO) {
+        setHold({ id: `hold-local-${Date.now()}`, expiresAt: Date.now() + 600_000, fromApi: false });
+      } else throw new Error('Sign in as a traveler to hold this room.');
+      setStep(2);
+    } catch (error) {
+      setPayError(error instanceof Error ? error.message : 'The room could not be held.');
     } finally { creatingHold.current = false; }
   }
 
@@ -80,8 +108,16 @@ function CheckoutInner() {
         const res: any = await apiFetch('/reservations', { method: 'POST', body: JSON.stringify({ holdId: hold.id, guest: { name: values.name, email: values.email, phone: values.phone } }) });
         const reservation = res?.reservation ?? res;
         reservationId = String(reservation?.id || reservationId); reference = reservation?.reference || reference;
-        await apiFetch('/payments', { method: 'POST', body: JSON.stringify({ reservationId, method: 'sandbox_card', simulate }) });
-        if (simulate === 'failure') throw new Error('Sandbox payment declined (simulated). Your hold is still active — retry when ready.');
+        const payment = await apiFetch('/payments', { method: 'POST', body: JSON.stringify({ reservationId, method: 'sandbox_card', simulate }) });
+        if (payment.reservation.status !== 'CONFIRMED') {
+          throw new Error(payment.reservation.status === 'EXPIRED'
+            ? 'The hold expired. Any successful late payment was refunded.'
+            : 'Sandbox payment declined. Retry while your reservation is payable.');
+        }
+        const booking = normalizeBooking(payment.reservation);
+        setConfirmation(booking); setStep(3);
+        toast(`Booking ${booking.reference} confirmed!`);
+        return;
       } else if (simulate === 'failure') {
         await new Promise((r) => setTimeout(r, 900));
         throw new Error('Sandbox payment declined (simulated). Your hold is still active — switch to “Success” and retry.');
@@ -127,14 +163,14 @@ function CheckoutInner() {
             <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-xs">{step > i + 1 ? '✓' : i + 1}</span>{label}</li>
         ))}
       </ol>
-      {!auth && step < 3 && <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200">You’re checking out as a guest in demo mode. <Link href="/login" className="font-bold underline">Sign in with a demo account</Link> to see this booking in the traveler workspace.</p>}
+      {!auth && step < 3 && <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200"><Link href={`/login?returnTo=${encodeURIComponent('/checkout?' + sp.toString())}`} className="font-bold underline">Sign in as a traveler</Link> to reserve this room.</p>}
 
       <div className="mt-7 grid gap-7 lg:grid-cols-[1fr_380px]">
         <div>
           {step === 1 && (
             <Card className="p-6 sm:p-8">
               <h2 className="text-lg font-extrabold text-navy-950 dark:text-white">Guest details</h2>
-              <form className="mt-5 space-y-4" noValidate onSubmit={form.handleSubmit(async () => { setStep(2); await createHold(); })}>
+              <form className="mt-5 space-y-4" noValidate onSubmit={form.handleSubmit(createHold)}>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="Full name" error={form.formState.errors.name?.message}><input autoComplete="name" placeholder="Aarav Mehta" className={inputCls} {...form.register('name')} /></Field>
                   <Field label="Email" error={form.formState.errors.email?.message}><input type="email" autoComplete="email" placeholder="you@example.com" className={inputCls} {...form.register('email')} /></Field>
@@ -143,7 +179,8 @@ function CheckoutInner() {
                 <Field label="Special requests (optional)"><textarea rows={3} placeholder="High floor, early check-in, extra pillows…" className={inputCls} {...form.register('requests')} /></Field>
                 <Field label="Promo code" hint="TRIP10 = 10% off room subtotal, capped at ₹3,000"><input placeholder="TRIP10" className={inputCls} {...form.register('promo')} /></Field>
                 {promo && !quote.discount && <p role="alert" className="text-sm font-medium text-amber-600">That promo code isn’t recognised — try TRIP10.</p>}
-                <Btn type="submit" className="w-full py-3">Continue — hold my room for 10 minutes</Btn>
+                {payError && <p role="alert" className="text-sm font-medium text-red-700">{payError}</p>}
+                <Btn type="submit" className="w-full py-3" disabled={form.formState.isSubmitting || (!OFFLINE_DEMO && auth?.role !== 'TRAVELER')}>Continue — hold my room for 10 minutes</Btn>
                 <p className="text-center text-xs text-navy-400">Synthetic demo data — not real booking inventory. No real payment will be taken.</p>
               </form>
             </Card>

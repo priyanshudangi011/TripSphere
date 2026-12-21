@@ -121,7 +121,7 @@ export function Table({ head, children }: { head: string[]; children: React.Reac
 }
 export const Td = ({ children, className }: { children: React.ReactNode; className?: string }) => <td className={cx('px-4 py-3 align-top text-navy-800 dark:text-navy-100', className)}>{children}</td>;
 
-export function PropertyCard({ p, layout = 'grid', compare, onCompare }: { p: Property; layout?: 'grid' | 'list'; compare?: boolean; onCompare?: (p: Property) => void }) {
+export function PropertyCard({ p, href = `/property/${p.id}`, layout = 'grid', compare, onCompare }: { p: Property; href?: string; layout?: 'grid' | 'list'; compare?: boolean; onCompare?: (p: Property) => void }) {
   const { wishlist, toggleWishlist } = useApp();
   const wished = wishlist.includes(p.id);
   return (
@@ -137,7 +137,7 @@ export function PropertyCard({ p, layout = 'grid', compare, onCompare }: { p: Pr
       </div>
       <div className="flex flex-1 flex-col p-5">
         <div className="flex items-start justify-between gap-3">
-          <div><Stars n={p.stars} /><h3 className="mt-1 font-bold leading-snug text-navy-950 dark:text-white"><Link href={`/property/${p.id}`} className="hover:text-ocean-700 dark:hover:text-ocean-300">{p.name}</Link></h3>
+          <div><Stars n={p.stars} /><h3 className="mt-1 font-bold leading-snug text-navy-950 dark:text-white"><Link href={href} className="hover:text-ocean-700 dark:hover:text-ocean-300">{p.name}</Link></h3>
             <p className="mt-0.5 flex items-center gap-1 text-sm text-navy-500 dark:text-navy-300"><MapPin className="h-3.5 w-3.5" />{p.city}</p></div>
           <RatingPill rating={p.rating} />
         </div>
@@ -146,7 +146,7 @@ export function PropertyCard({ p, layout = 'grid', compare, onCompare }: { p: Pr
         <div className="mt-auto flex items-end justify-between gap-3 pt-4">
           <div><p className="text-[11px] uppercase tracking-wide text-navy-400">from</p><p className="text-xl font-extrabold text-navy-950 dark:text-white">{inr(p.price)}<span className="text-sm font-medium text-navy-400"> /night</span></p><p className="text-[11px] text-navy-400">+ taxes & fees</p></div>
           <div className="flex flex-col items-end gap-2">
-            <Link href={`/property/${p.id}`} className="rounded-xl bg-navy-800 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-ocean-700 dark:bg-ocean-600">View stay</Link>
+            <Link href={href} className="rounded-xl bg-navy-800 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-ocean-700 dark:bg-ocean-600">View stay</Link>
             {onCompare && <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-navy-500 dark:text-navy-300"><input type="checkbox" checked={!!compare} onChange={() => onCompare(p)} className="h-4 w-4 accent-ocean-600" /> Compare</label>}
           </div>
         </div>
