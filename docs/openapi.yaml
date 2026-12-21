@@ -623,7 +623,16 @@ paths:
                     type: boolean
                     example: true
                   data:
-                    $ref: '#/components/schemas/Quote'
+                    type: object
+                    properties:
+                      propertyId: { type: string }
+                      roomTypeId: { type: string }
+                      checkIn: { type: string, format: date }
+                      checkOut: { type: string, format: date }
+                      available: { type: boolean }
+                      availableRooms: { type: integer }
+                      quote:
+                        $ref: '#/components/schemas/Quote'
                   meta:
                     $ref: '#/components/schemas/Meta'
         '400': *id001
@@ -2336,6 +2345,71 @@ paths:
         '422': *id006
         '429': *id007
         '500': *id008
+  /recommendations/budget:
+    get:
+      summary: Rank available stays within a nightly INR budget
+      tags: [Discovery]
+      parameters:
+      - name: budgetPerNight
+        in: query
+        required: true
+        schema: { type: number, minimum: 0, exclusiveMinimum: true }
+      - name: checkIn
+        in: query
+        schema: { type: string, format: date }
+      - name: checkOut
+        in: query
+        schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Ranked properties within the budget using current inventory and rates.
+        '400': *id001
+  /admin/integrations/email-sandbox:
+    get:
+      summary: Read the evaluator email sandbox inbox
+      tags: [Admin]
+      security:
+      - bearerAuth: [PLATFORM_ADMIN]
+      responses:
+        '200':
+          description: Synthetic email messages created by outbox events. No external delivery.
+        '401': *id002
+        '403': *id003
+  /admin/integrations/inventory-reconcile:
+    post:
+      summary: Apply a revision from the synthetic hotel inventory provider
+      tags: [Admin]
+      security:
+      - bearerAuth: [PLATFORM_ADMIN]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, nights]
+              properties:
+                revision: { type: string, maxLength: 80 }
+                nights:
+                  type: array
+                  minItems: 1
+                  maxItems: 90
+                  items:
+                    type: object
+                    required: [propertyId, roomTypeId, date]
+                    properties:
+                      propertyId: { type: string }
+                      roomTypeId: { type: string }
+                      date: { type: string, format: date }
+                      available: { type: integer, minimum: 0 }
+                      rate: { type: number, minimum: 0, exclusiveMinimum: true, description: Nightly INR per room }
+      responses:
+        '200':
+          description: Applied or replayed revision. Existing holds and bookings remain allocated.
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '409': *id005
 components:
   securitySchemes:
     bearerAuth:
@@ -2538,13 +2612,11 @@ components:
     Quote:
       type: object
       properties:
-        propertyId:
-          type: string
-        roomTypeId:
-          type: string
+        rulesVersion: { type: string }
+        nightCount: { type: integer }
+        guests: { type: integer }
+        rooms: { type: integer }
         nights:
-          type: integer
-        nightlyBreakdown:
           type: array
           items:
             type: object
@@ -2552,12 +2624,19 @@ components:
               date:
                 type: string
                 format: date
-              rate: *id013
-              adjustments:
-                type: array
-                items:
-                  type: string
-        roomTotal: *id013
+              basePaise: { type: integer }
+              adjustedPaise: { type: integer }
+              weekend: { type: boolean }
+              seasonalMultiplier: { type: number }
+              occupancySurcharge: { type: boolean }
+              extraGuestPaise: { type: integer }
+              lineTotalPaise: { type: integer }
+        roomSubtotalPaise: { type: integer }
+        discountPaise: { type: integer }
+        taxesPaise: { type: integer }
+        serviceFeePaise: { type: integer }
+        totalPaise: { type: integer }
+        roomSubtotal: *id013
         discount: *id013
         taxes: *id013
         serviceFee: *id013

@@ -35,6 +35,7 @@ export interface Refund {
 }
 export interface SupportCase { id: string; reservationId: string | null; subject: string; description: string; priority: string; status: string; assigneeId: string | null; createdAt: string; updatedAt: string; }
 export interface Notification { id: string; userId: string; title: string; body: string; read: boolean; sourceEventId: string | null; createdAt: string; }
+export interface SandboxEmail { id: string; to: string; subject: string; text: string; sourceEventId: string; createdAt: string; }
 export interface AuditEntry { id: string; actorId: string | null; action: string; entity: string; entityId: string; metadata: Record<string, unknown>; createdAt: string; }
 export interface OutboxEvent { id: string; type: string; payload: Record<string, unknown>; status: "PENDING" | "PROCESSED" | "FAILED"; attempts: number; nextAttemptAt: number; lastError: string | null; createdAt: string; processedAt: string | null; }
 export interface RatePlan { id: string; propertyId: string; name: string; multiplier: number; refundable: boolean; createdAt: string; }
@@ -49,7 +50,7 @@ export interface Store {
   inventory: Map<string, InventoryNight>;
   holds: Map<string, Hold>; reservations: Map<string, Reservation>;
   payments: Map<string, Payment>; refunds: Map<string, Refund>;
-  supportCases: Map<string, SupportCase>; notifications: Notification[];
+  supportCases: Map<string, SupportCase>; notifications: Notification[]; sandboxEmail: SandboxEmail[];
   audit: AuditEntry[]; outbox: OutboxEvent[]; ratePlans: RatePlan[];
   webhookEvents: Map<string, WebhookEvent>;
   idempotency: Map<string, IdempotencyRecord>;
@@ -120,7 +121,7 @@ export function createStore(password = "Demo@1234"): Store {
     users: new Map(), usersByEmail: new Map(), sessions: new Map(),
     destinations: [], properties: [], roomTypes: new Map(), inventory: new Map(),
     holds: new Map(), reservations: new Map(), payments: new Map(), refunds: new Map(),
-    supportCases: new Map(), notifications: [], audit: [], outbox: [], ratePlans: [],
+    supportCases: new Map(), notifications: [], sandboxEmail: [], audit: [], outbox: [], ratePlans: [],
     webhookEvents: new Map(), idempotency: new Map(), wishlists: new Map(), revokedTokens: new Map(), jobExecutions: [],
   };
 
@@ -365,9 +366,13 @@ function handleOutboxEvent(store: Store, ev: OutboxEvent): void {
     "payment.succeeded": "Payment received",
     "refund.succeeded": "Refund processed",
   };
-  store.notifications.push({
-    id: uid("ntf"), userId, title: titles[ev.type] ?? ev.type,
-    body: `Event ${ev.type} for ${String(ev.payload.reservationId ?? "")} (synthetic demo).`,
-    read: false, sourceEventId: ev.id, createdAt: nowIso(),
-  });
+  const title = titles[ev.type] ?? ev.type;
+  const body = `Event ${ev.type} for ${String(ev.payload.reservationId ?? "")} (synthetic demo).`;
+  const createdAt = nowIso();
+  store.notifications.push({ id: uid("ntf"), userId, title, body, read: false, sourceEventId: ev.id, createdAt });
+  const user = store.users.get(userId);
+  if (user && titles[ev.type]) {
+    // An inspection inbox for evaluator messages. No external delivery.
+    store.sandboxEmail.push({ id: uid("email"), to: user.email, subject: title, text: body, sourceEventId: ev.id, createdAt });
+  }
 }

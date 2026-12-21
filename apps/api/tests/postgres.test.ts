@@ -138,4 +138,24 @@ describe.skipIf(!url)("PostgreSQL booking capstone", () => {
     expect(localDate("America/New_York", new Date("2027-03-14T04:59:59Z"))).toBe("2027-03-13");
     expect(localDate("America/New_York", new Date("2027-03-14T05:00:00Z"))).toBe("2027-03-14");
   });
+
+  it("reconciles a mock inventory revision once and rejects a conflicting replay", async () => {
+    const admin = await login("admin@tripsphere.demo");
+    const feed = { revision: crypto.randomUUID(), nights: [
+      { propertyId, roomTypeId, date: day(17), rate: 4200.35, available: 3 },
+    ] };
+    const send = (body: typeof feed) => replica.post("/api/v1/admin/integrations/inventory-reconcile").set(auth(admin)).send(body);
+    const first = await send(feed).expect(200);
+    expect(first.body.data.replayed).toBe(false);
+    const again = await send(feed).expect(200);
+    expect(again.body.data.replayed).toBe(true);
+    await send({ ...feed, nights: [{ ...feed.nights[0], available: 4 }] }).expect(409);
+    const snapshot = await connections[0].run(async (store) => store.inventory.get(`${roomTypeId}|${day(17)}`));
+    expect(snapshot?.ratePaise).toBe(420035);
+    expect(snapshot?.total).toBe(3);
+    const inbox = await api.get("/api/v1/admin/integrations/email-sandbox").set(auth(admin)).expect(200);
+    const deliveries = inbox.body.data as { sourceEventId: string }[];
+    expect(deliveries.length).toBeGreaterThan(0);
+    expect(new Set(deliveries.map((email) => email.sourceEventId)).size).toBe(deliveries.length);
+  });
 });

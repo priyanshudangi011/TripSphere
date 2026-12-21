@@ -1,29 +1,14 @@
-# TripSphere E2E tests (Playwright)
+﻿# Chromium evaluator tests
 
-**Authored, not executed.** Browsers were not downloaded in the authoring
-VM, and the web app was being built in parallel — expect selector tweaks
-on the first real run. Do not report these as passing until they have run.
+Start the complete Compose stack from the repository root. Then install the test dependencies and a Playwright Chromium browser:
 
-Journeys (`e2e/`, against `http://localhost:3100` by default):
-
-- `traveler-booking.spec.ts` — landing → search Goa → property → checkout
-  (sandbox success) + itinerary.
-- `manager-portal.spec.ts` — dashboard, assigned properties, inventory
-  calendar, bookings.
-- `support-portal.spec.ts` — reservation lookup with masked PII, cases.
-- `admin-portal.spec.ts` — metrics, users, properties, and a traveler
-  being kept out of `/admin`.
-
-Run (once the stack is up):
-
-```bash
-docker compose up --build        # repo root
+```sh
+npm ci --prefix tests
 cd tests
-npm install
-npx playwright install chromium  # first time only
-npm run test:e2e                 # BASE_URL env overrides localhost:3100
+npx playwright install chromium
+npm run test:e2e
 ```
 
-CI: the `e2e-playwright` job in `.github/workflows/ci.yml` is manual-only
-(`workflow_dispatch` with `run_e2e`) and `continue-on-error` until a first
-green run; then promote it to pull requests.
+The tests use the running API and PostgreSQL, including sandbox payment failure and retry, traveler cancellation, manager inventory edits, support-case creation and admin access controls. Use `BASE_URL` to override the default http://localhost:3100. The default password is for the isolated development stack. Set `EVALUATOR_PASSWORD` for a private evaluator environment. Set `TRIPSPHERE_SCREENSHOTS` to a directory to capture successful journey screenshots.
+
+GitHub Actions runs the Chromium suite on push and PR. Build logs, traces and reports are uploaded from the browser job.

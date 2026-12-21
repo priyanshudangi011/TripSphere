@@ -204,11 +204,13 @@ export function createApp(options: AppOptions = {}) {
   const maskPhone = (p: string) => `***${p.slice(-2)}`;
   function reservationView(r: Reservation, viewer?: User) {
     const prop = store.properties.find((p) => p.id === r.propertyId);
+    const destination = store.destinations.find((entry) => entry.id === prop?.destinationId);
     const rt = store.roomTypes.get(r.roomTypeId);
     const masked = viewer?.role === "SUPPORT_AGENT";
     return {
       id: r.id, reference: r.reference, userId: r.userId, holdId: r.holdId,
       propertyId: r.propertyId, propertyName: prop?.name ?? null, destinationId: prop?.destinationId ?? null,
+      destinationName: destination?.name ?? null,
       roomTypeId: r.roomTypeId, roomTypeName: rt?.name ?? null,
       checkIn: r.checkIn, checkOut: r.checkOut, guests: r.guests, rooms: r.rooms, status: r.status,
       guest: masked ? { name: r.guest.name, email: maskEmail(r.guest.email), phone: maskPhone(r.guest.phone) } : r.guest,
@@ -311,10 +313,15 @@ export function createApp(options: AppOptions = {}) {
       .map((d) => ({ ...d, propertyCount: store.properties.filter((p) => p.destinationId === d.id).length }));
     ok(req, res, 200, data, { total: data.length });
   });
-  router.get("/properties", wrap(async (req, res) => {
+  router.get(["/properties", "/recommendations/budget"], wrap(async (req, res) => {
     const q = req.query;
-    const checkIn = q.checkIn ? String(q.checkIn) : undefined;
-    const checkOut = q.checkOut ? String(q.checkOut) : undefined;
+    const budgetMode = req.path === "/recommendations/budget";
+    const budget = budgetMode ? Number(q.budgetPerNight) : undefined;
+    if (budget !== undefined && (!Number.isFinite(budget) || budget <= 0)) {
+      throw err(400, "VALIDATION_ERROR", "A positive budgetPerNight is required");
+    }
+    const checkIn = q.checkIn ? String(q.checkIn) : budgetMode && !q.checkOut ? propertyToday() : undefined;
+    const checkOut = q.checkOut ? String(q.checkOut) : budgetMode && !q.checkIn ? addDays(propertyToday(), 1) : undefined;
     if ((checkIn && !checkOut) || (!checkIn && checkOut)) throw err(400, "VALIDATION_ERROR", "checkIn and checkOut must be provided together");
     if (checkIn && checkOut) nightsBetween(checkIn, checkOut); // validates half-open range
     const guests = Math.max(1, Number(q.guests ?? 2) || 2);
@@ -333,6 +340,7 @@ export function createApp(options: AppOptions = {}) {
     if (checkIn && checkOut) views = views.filter((v) => v.available);
     if (q.minPrice) views = views.filter((v) => v.minPrice >= Number(q.minPrice));
     if (q.maxPrice) views = views.filter((v) => v.minPrice <= Number(q.maxPrice));
+    if (budget !== undefined) views = views.filter((v) => v.minPrice <= budget);
     if (q.type) views = views.filter((v) => v.type.toLowerCase() === String(q.type).toLowerCase());
     if (amenities.length) views = views.filter((v) => amenities.every((a) => v.amenities.includes(a)));
     if (q.stars) views = views.filter((v) => v.stars >= Number(q.stars));
@@ -358,7 +366,7 @@ export function createApp(options: AppOptions = {}) {
           amenities: view.amenities, totalRooms, availableRooms,
           cancellationPolicy: view.freeCancellation ? "free" : "moderate",
         };
-      }), amenities, req.requestId);
+      }), amenities, req.requestId, budgetMode);
       const byId = new Map(views.map((view) => [view.id, view]));
       const ordered = ranked.flatMap(({ id, score, reasons }) => {
         const view = byId.get(id);
@@ -573,7 +581,7 @@ export function createApp(options: AppOptions = {}) {
       if (!reservation) throw err(404, "RESERVATION_NOT_FOUND", "No payment/reservation for providerRef");
       expireStale(store);
       const amountPaise = Math.round(input.amount * 100);
-      if ((input.reservationId && input.reservationId !== reservation.id) ||
+      if (input.currency !== "INR" || (input.reservationId && input.reservationId !== reservation.id) ||
         amountPaise !== reservation.quote.totalPaise ||
         (payment && amountPaise !== payment.amountPaise)) {
         throw err(409, "PAYMENT_MISMATCH", "Provider payment does not match the reservation");
@@ -794,14 +802,15 @@ export function createApp(options: AppOptions = {}) {
     ok(req, res, 200, store.ratePlans.filter((r) => ids.includes(r.propertyId)));
   });
   router.post("/manager/rate-plans", ...managerGuard, wrap(async (req, res) => {
-    const body = req.body as { propertyId?: string; name?: string; multiplier?: number; refundable?: boolean };
-    if (!body.propertyId || !body.name) throw err(400, "VALIDATION_ERROR", "propertyId and name required");
+    const body = parse(z.object({
+      propertyId: z.string().min(1), name: z.string().trim().min(1).max(120),
+      multiplier: z.number().gt(0).lte(5).default(1), refundable: z.boolean().default(true),
+    }), req.body);
     assertManagerProperty(req, body.propertyId);
     const plan = {
       id: uid("rp"), propertyId: body.propertyId, name: body.name,
-      multiplier: Number(body.multiplier ?? 1), refundable: body.refundable !== false, createdAt: nowIso(),
+      multiplier: body.multiplier, refundable: body.refundable, createdAt: nowIso(),
     };
-    if (!(plan.multiplier > 0 && plan.multiplier <= 5)) throw err(400, "VALIDATION_ERROR", "multiplier must be in (0, 5]");
     store.ratePlans.push(plan);
     pushAudit(store, req.user!.id, "RATE_PLAN_CREATED", "rate_plan", plan.id);
     ok(req, res, 201, plan);
@@ -898,6 +907,7 @@ export function createApp(options: AppOptions = {}) {
       refundsPaise: [...store.refunds.values()].reduce((s, r) => s + r.amountPaise, 0),
       openSupportCases: [...store.supportCases.values()].filter((c) => c.status === "OPEN").length,
       pendingOutbox: store.outbox.filter((e) => e.status === "PENDING").length,
+      inventoryConflicts: [...store.inventory.values()].filter((night) => night.held + night.booked > night.total).length,
       currency: "INR", mode: store.mode, syntheticDemoData: true,
     });
   });
@@ -950,8 +960,41 @@ export function createApp(options: AppOptions = {}) {
       { name: "pricing", kind: "python-service", configured: Boolean(process.env.PRICING_URL), url: process.env.PRICING_URL ?? "http://localhost:5401" },
       { name: "search", kind: "fastapi-service", configured: Boolean(process.env.SEARCH_URL), url: process.env.SEARCH_URL ?? "http://localhost:5402" },
       { name: "payments", kind: "sandbox", configured: true, mode: "sandbox_card + HMAC webhook" },
+      { name: "email", kind: "sandbox", configured: true, mode: "local evaluator inbox" },
+      { name: "hotel-inventory", kind: "mock", configured: true, mode: "idempotent inventory feed reconciliation" },
     ]);
   });
+  router.get("/admin/integrations/email-sandbox", ...adminGuard, (req: AuthedRequest, res) => {
+    ok(req, res, 200, store.sandboxEmail.slice(-100).reverse());
+  });
+  router.post("/admin/integrations/inventory-reconcile", ...adminGuard, wrap(async (req, res) => {
+    const { revision, nights } = parse(z.object({
+      revision: z.string().min(1).max(80),
+      nights: z.array(inventoryPatchSchema).min(1).max(90),
+    }), req.body);
+    const previous = store.idempotency.get(`mock-inventory|${revision}`);
+    const fingerprint = sha256(JSON.stringify(nights));
+    if (previous) {
+      if (previous.fingerprint !== fingerprint) throw err(409, "PROVIDER_REVISION_CONFLICT", "Inventory revision changed");
+      ok(req, res, 200, { revision, reconciled: nights.length, replayed: true });
+      return;
+    }
+    const changes = nights.map((night) => {
+      const rt = store.roomTypes.get(night.roomTypeId);
+      if (!rt || rt.propertyId !== night.propertyId) throw err(404, "ROOM_TYPE_NOT_FOUND", "Room type not found for property");
+      const current = readInventory(rt.id, night.date);
+      const total = night.available === undefined ? current.total : current.held + current.booked + night.available;
+      if (total > rt.totalRooms) throw err(409, "CAPACITY_EXCEEDED", "Provider feed exceeds physical room capacity");
+      const ratePaise = night.rate === undefined ? current.ratePaise : Math.round(night.rate * 100);
+      return { ...current, total, ratePaise };
+    });
+    const uniqueNights = new Set(changes.map((night) => invKey(night.roomTypeId, night.date)));
+    if (uniqueNights.size !== changes.length) throw err(400, "VALIDATION_ERROR", "Provider feed repeats an inventory night");
+    for (const night of changes) store.inventory.set(invKey(night.roomTypeId, night.date), night);
+    store.idempotency.set(`mock-inventory|${revision}`, { fingerprint, status: 200, body: null, createdAt: Date.now() });
+    pushAudit(store, req.user!.id, "MOCK_INVENTORY_RECONCILED", "provider_feed", revision, { nights: nights.length });
+    ok(req, res, 200, { revision, reconciled: nights.length, replayed: false });
+  }));
 
   app.use("/api/v1", router);
   app.use((_req: AuthedRequest, res) => {
@@ -983,4 +1026,3 @@ export function createApp(options: AppOptions = {}) {
 
   return { app, store, mutex };
 }
-

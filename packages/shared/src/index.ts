@@ -172,7 +172,9 @@ export function assertTransition<S extends string>(
 }
 
 // ---------- Zod schemas ----------
-export const dateString = z.string().regex(dateRe, "date must be YYYY-MM-DD");
+export const dateString = z.string().refine((value) => {
+  try { parseDateUTC(value); return true; } catch { return false; }
+}, "date must be a valid YYYY-MM-DD calendar day");
 export const loginSchema = z.object({ email: z.string().email(), password: z.string().min(1) });
 export const refreshSchema = z.object({ refreshToken: z.string().min(10) });
 export const quoteSchema = z.object({

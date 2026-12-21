@@ -7,7 +7,7 @@ export class ServiceError extends Error {
   }
 }
 
-async function post<T>(service: string, url: string, route: string, input: unknown, schema: z.ZodType<T, z.ZodTypeDef, unknown>, requestId?: string) {
+async function post<T>(service: string, url: string, route: string, input: unknown, schema: z.ZodType<T>, requestId?: string) {
   try {
     const response = await fetch(new URL(route, url), {
       method: "POST",
@@ -78,6 +78,7 @@ export async function requestQuote(url: string, input: PricingInput, requestId?:
 
 const ranking = z.array(z.object({ id: z.string(), score: z.number(), reasons: z.array(z.string()) }));
 
-export function rankProperties(url: string, properties: unknown[], amenities: string[], requestId?: string) {
-  return post("search", url, "/rank", { properties, amenities, onlyAvailable: false, limit: 100 }, ranking, requestId);
+export function rankProperties(url: string, properties: unknown[], amenities: string[], requestId?: string, budget = false) {
+  const weights = budget ? { price: 0.5, rating: 0.3, popularity: 0.1, amenities: 0.05, availability: 0.05 } : undefined;
+  return post("search", url, "/rank", { properties, amenities, weights, onlyAvailable: false, limit: 100 }, ranking, requestId);
 }

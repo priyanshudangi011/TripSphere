@@ -7,7 +7,7 @@ const maps = [
   "users", "sessions", "roomTypes", "inventory", "holds", "reservations", "payments",
   "refunds", "supportCases", "webhookEvents", "idempotency", "revokedTokens",
 ] as const;
-const lists = ["destinations", "properties", "notifications", "audit", "outbox", "ratePlans", "jobExecutions"] as const;
+const lists = ["destinations", "properties", "notifications", "sandboxEmail", "audit", "outbox", "ratePlans", "jobExecutions"] as const;
 type RecordRow = { collection: string; key: string; value: unknown };
 type Stay = { roomTypeId: string; rooms: number; checkIn: string; checkOut: string };
 

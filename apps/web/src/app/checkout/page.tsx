@@ -232,7 +232,7 @@ function CheckoutInner() {
             <Card className="p-6 text-center sm:p-10">
               <PartyPopper className="mx-auto h-12 w-12 text-ocean-500" />
               <h2 className="mt-3 text-2xl font-extrabold text-navy-950 dark:text-white">Booking confirmed!</h2>
-              <p className="mt-1 text-navy-500 dark:text-navy-300">Reference <strong className="text-navy-950 dark:text-white">{confirmation.reference}</strong> · confirmation saved to this browser{auth ? ' and your traveler workspace' : ''}.</p>
+              <p className="mt-1 text-navy-500 dark:text-navy-300">Reference <strong className="text-navy-950 dark:text-white">{confirmation.reference}</strong> · {hold?.fromApi ? 'saved to your traveler workspace' : 'saved in this browser'}.</p>
               <div className="mx-auto mt-6 max-w-md rounded-3xl bg-navy-50 p-5 text-left text-sm dark:bg-navy-800">
                 <p className="flex justify-between py-1"><span className="text-navy-400">Property</span><strong className="text-right text-navy-950 dark:text-white">{confirmation.propertyName}, {confirmation.city}</strong></p>
                 <p className="flex justify-between py-1"><span className="text-navy-400">Room</span><strong className="text-navy-950 dark:text-white">{confirmation.roomName}</strong></p>

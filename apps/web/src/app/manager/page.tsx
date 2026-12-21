@@ -17,7 +17,7 @@ export default function ManagerPage() {
   const [tab, setTab] = useState<'overview' | 'properties' | 'inventory' | 'rates' | 'bookings' | 'guests' | 'reports' | 'more'>('overview');
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [inv, setInv] = useLocalState<InvOverride>('ts_inventory', () => ({}));
-  const [ratePlans, setRatePlans] = useLocalState<RatePlan[]>('ts_rate_plans', () => [
+  const [demoRatePlans, setRatePlans] = useLocalState<RatePlan[]>('ts_rate_plans', () => [
     { id: 'rp-1', name: 'Flexible Best Available', propertyId: 'prop-01', adjustment: 0, minStay: 1, refundable: true },
     { id: 'rp-2', name: 'Advance Purchase −12%', propertyId: 'prop-01', adjustment: -12, minStay: 2, refundable: false },
     { id: 'rp-3', name: 'Weekend Escape +8%', propertyId: 'prop-02', adjustment: 8, minStay: 2, refundable: true },
@@ -39,6 +39,11 @@ export default function ManagerPage() {
     queryFn: async () => (await apiFetch<any[]>('/manager/bookings')).map(normalizeBooking) });
   const dashboard = useQuery({ queryKey: ['manager-dashboard', auth?.token], enabled: live,
     queryFn: () => apiFetch<{ revenue: number; occupancyNext7Days: number }>('/manager/dashboard') });
+  const plans = useQuery({ queryKey: ['manager-rate-plans', auth?.token], enabled: live,
+    queryFn: () => apiFetch<{ id: string; name: string; propertyId: string; multiplier: number; refundable: boolean }[]>('/manager/rate-plans') });
+  const ratePlans = live ? (plans.data ?? []).map((plan) => ({
+    ...plan, adjustment: Math.round((plan.multiplier - 1) * 100), minStay: 1,
+  })) : demoRatePlans;
   const inventory = useQuery({ queryKey: ['manager-inventory', auth?.token, invProp], enabled: live,
     queryFn: () => apiFetch<{ roomTypes: Array<{ roomTypeId: string; nights: Array<{ date: string; available: number; rate: number }> }> }>(`/manager/inventory?propertyId=${encodeURIComponent(invProp)}`) });
   const MANAGED = live ? managed.data ?? [] : PROPERTIES.slice(0, 8);
@@ -187,18 +192,25 @@ export default function ManagerPage() {
             <div key={r.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-navy-100 p-4 dark:border-navy-800">
               <div className="flex-1"><strong className="text-navy-950 dark:text-white">{r.name}</strong>
                 <p className="text-sm text-navy-500 dark:text-navy-300">{MANAGED.find((p) => p.id === r.propertyId)?.name || r.propertyId} · {r.adjustment >= 0 ? '+' : ''}{r.adjustment}% · min {r.minStay}n · {r.refundable ? 'refundable' : 'non-refundable'}</p></div>
-              <button aria-label={`Delete rate plan ${r.name}`} onClick={() => { setRatePlans(ratePlans.filter((x) => x.id !== r.id)); toast('Rate plan deleted', 'info'); }} className="rounded-full p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-950"><Trash2 className="h-4 w-4" /></button>
+              {!live && <button aria-label={`Delete rate plan ${r.name}`} onClick={() => { setRatePlans(ratePlans.filter((x) => x.id !== r.id)); toast('Rate plan deleted', 'info'); }} className="rounded-full p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-950"><Trash2 className="h-4 w-4" /></button>}
             </div>))}</div>
           <form className="mt-5 space-y-3 border-t border-navy-100 pt-5 dark:border-navy-800" onSubmit={async (e) => {
             e.preventDefault(); if (!planForm.name.trim()) return;
             const plan = { id: `rp-${Date.now()}`, ...planForm };
-            setRatePlans([...ratePlans, plan]); setPlanForm({ ...planForm, name: '' });
-            await mutate('/manager/rate-plans', { method: 'POST', body: JSON.stringify(plan) }); toast(`Rate plan “${plan.name}” created`);
+            if (live) {
+              const result = await mutate('/manager/rate-plans', { method: 'POST', body: JSON.stringify({
+                name: plan.name, propertyId: plan.propertyId, multiplier: 1 + plan.adjustment / 100, refundable: plan.refundable,
+              }) });
+              if (!result.ok) { toast(result.error ?? 'Rate plan creation failed', 'error'); return; }
+              await plans.refetch();
+            } else setRatePlans([...ratePlans, plan]);
+            setPlanForm({ ...planForm, name: '' });
+            toast(`Rate plan “${plan.name}” created`);
           }}>
             <Field label="New rate plan name"><input value={planForm.name} onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })} placeholder="e.g. Monsoon Saver −15%" className={inputCls} aria-label="Rate plan name" /></Field>
             <div className="grid grid-cols-3 gap-3">
               <Field label="Adjustment %"><input type="number" value={planForm.adjustment} onChange={(e) => setPlanForm({ ...planForm, adjustment: Number(e.target.value) })} className={inputCls} aria-label="Adjustment percent" /></Field>
-              <Field label="Min stay"><input type="number" min={1} value={planForm.minStay} onChange={(e) => setPlanForm({ ...planForm, minStay: Number(e.target.value) })} className={inputCls} aria-label="Minimum stay" /></Field>
+              {!live && <Field label="Min stay"><input type="number" min={1} value={planForm.minStay} onChange={(e) => setPlanForm({ ...planForm, minStay: Number(e.target.value) })} className={inputCls} aria-label="Minimum stay" /></Field>}
               <Field label="Property"><select value={planForm.propertyId} onChange={(e) => setPlanForm({ ...planForm, propertyId: e.target.value })} className={inputCls} aria-label="Rate plan property">{MANAGED.map((p) => <option key={p.id} value={p.id}>{p.id}</option>)}</select></Field>
             </div>
             <label className="flex cursor-pointer items-center gap-2 text-sm"><input type="checkbox" checked={planForm.refundable} onChange={(e) => setPlanForm({ ...planForm, refundable: e.target.checked })} className="h-4 w-4 accent-ocean-600" /> Refundable</label>

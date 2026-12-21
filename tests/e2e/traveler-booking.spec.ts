@@ -10,8 +10,12 @@ test('search, price, hold, payment retry, itinerary and cancellation use the liv
   await page.getByRole('option', { name: /Goa/ }).first().click();
   await page.getByRole('form', { name: 'Search stays' }).getByRole('button', { name: 'Search', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Stays in Goa' })).toBeVisible();
+  const firstStay = page.getByRole('link', { name: 'View stay', exact: true }).first();
+  await expect(firstStay).toBeVisible();
   await capture(page, '02-search');
-  await page.getByRole('link', { name: 'View stay', exact: true }).first().click();
+  const propertyData = page.waitForResponse((response) => /\/api\/v1\/properties\/prop-\d+\?/.test(response.url()));
+  await firstStay.click();
+  expect((await propertyData).ok()).toBe(true);
   const reserve = page.getByRole('link', { name: 'Reserve Deluxe Room' });
   await expect(reserve).toBeVisible();
   await capture(page, '03-property');

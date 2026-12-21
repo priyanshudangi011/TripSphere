@@ -525,6 +525,53 @@
               }
             }
           ]
+        },
+        {
+          "name": "Budget recommendations",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/budget?budgetPerNight=10000&checkIn={{stayStart}}&checkOut={{stayEnd}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "budget"
+              ],
+              "query": [
+                {
+                  "key": "budgetPerNight",
+                  "value": "10000"
+                },
+                {
+                  "key": "checkIn",
+                  "value": "{{stayStart}}"
+                },
+                {
+                  "key": "checkOut",
+                  "value": "{{stayEnd}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Budget recommendations', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -2103,6 +2150,86 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('HTTP 200 Integrations', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Email sandbox inbox",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/integrations/email-sandbox",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "integrations",
+                "email-sandbox"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Email sandbox inbox', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reconcile synthetic hotel feed",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/integrations/inventory-reconcile",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "integrations",
+                "inventory-reconcile"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"revision\": \"newman-{{$guid}}\",\n  \"nights\": [\n    {\n      \"propertyId\": \"prop-01\",\n      \"roomTypeId\": \"rt-prop-01-deluxe\",\n      \"date\": \"{{stayStart}}\",\n      \"rate\": 4550,\n      \"available\": 3\n    }\n  ]\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Reconcile synthetic hotel feed', function () { pm.response.to.have.status(200); });"
                 ]
               }
             }

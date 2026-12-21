@@ -1,1 +1,26 @@
-{"name": "@tripsphere/database", "version": "1.0.0", "private": true, "scripts": {"generate": "prisma generate", "validate": "prisma validate", "migrate": "prisma migrate deploy", "seed": "ts-node prisma/seed.ts"}, "dependencies": {"@prisma/client": "^6.1.0"}, "devDependencies": {"prisma": "^6.1.0", "ts-node": "^10.9.2", "typescript": "^5.7.2", "@types/node": "^22.10.2"}}
+{
+  "name": "@tripsphere/database",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "generate": "prisma generate",
+    "validate": "prisma validate",
+    "migrate": "prisma migrate deploy",
+    "seed": "ts-node prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.1.0"
+  },
+  "devDependencies": {
+    "prisma": "^6.1.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.7.2",
+    "@types/node": "^22.10.2"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "deepmerge-ts": "8.0.3",
+      "effect": "3.22.6"
+    }
+  }
+}

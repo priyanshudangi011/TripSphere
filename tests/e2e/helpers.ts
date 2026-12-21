@@ -20,6 +20,16 @@ export async function login(page: Page, account: { email: string; home: string }
 
 export async function capture(page: Page, name: string) {
   if (!process.env.TRIPSPHERE_SCREENSHOTS) return;
-  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    const images = Array.from(document.images).filter((image) => {
+      const rect = image.getBoundingClientRect();
+      return rect.top < window.innerHeight && rect.bottom > 0;
+    });
+    await Promise.race([
+      Promise.allSettled(images.map((image) => image.decode())),
+      new Promise((resolve) => setTimeout(resolve, 2200)),
+    ]);
+  });
   await page.screenshot({ path: path.join(process.env.TRIPSPHERE_SCREENSHOTS, name + '.png'), animations: 'disabled' });
 }

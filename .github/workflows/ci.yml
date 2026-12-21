@@ -74,6 +74,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm ci --prefix apps/web
+      - run: npm test --prefix apps/web
       - run: docker compose config --quiet
       - run: docker compose up --build -d --wait --wait-timeout 180
       - run: npm ci --prefix tests

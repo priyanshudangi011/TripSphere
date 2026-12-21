@@ -99,7 +99,8 @@ export function normalizeBooking(raw: any): Booking {
     ['SUCCEEDED', 'PARTIALLY_REFUNDED', 'REFUNDED'].includes(payment.status) ? sum + payment.amountPaise : sum, 0);
   return {
     id: raw.id, reference: raw.reference, propertyId: raw.propertyId,
-    propertyName: raw.propertyName ?? property?.name ?? raw.propertyId, city: property?.city ?? '',
+    propertyName: raw.propertyName ?? property?.name ?? raw.propertyId,
+    city: raw.destinationName ?? DESTINATIONS.find((destination) => destination.id === raw.destinationId)?.name ?? property?.city ?? '',
     roomName: raw.roomTypeName ?? raw.roomTypeId, guestName: raw.guest?.name ?? '',
     email: raw.guest?.email ?? '', phone: raw.guest?.phone ?? '',
     checkIn: raw.checkIn, checkOut: raw.checkOut, guests: raw.guests, rooms: raw.rooms, status: raw.status,

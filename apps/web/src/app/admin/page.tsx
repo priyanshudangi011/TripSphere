@@ -12,6 +12,54 @@ const ROLES: Role[] = ['TRAVELER', 'PROPERTY_MANAGER', 'SUPPORT_AGENT', 'PLATFOR
 interface Job { id: string; name: string; schedule: string; status: 'Healthy' | 'Running' | 'Failed' | 'Queued'; lastRun: string }
 interface Incident { id: string; title: string; severity: 'Low' | 'Medium' | 'High'; status: 'Open' | 'Resolved'; detail: string }
 
+function LiveOperations({ token }: { token: string }) {
+  const { toast } = useApp();
+  const integrations = useQuery({ queryKey: ['admin-integrations', token],
+    queryFn: () => apiFetch<{ name: string; kind: string; configured: boolean; mode?: string }[]>('/admin/integrations') });
+  const jobs = useQuery({ queryKey: ['admin-jobs', token],
+    queryFn: () => apiFetch<{ mode: string; outbox: { id: string; status: string; type: string; attempts: number }[] }>('/admin/jobs') });
+  const inbox = useQuery({ queryKey: ['admin-sandbox-inbox', token],
+    queryFn: () => apiFetch<{ id: string; to: string; subject: string; createdAt: string }[]>('/admin/integrations/email-sandbox') });
+  const [running, setRunning] = useState(false);
+  async function runOutbox() {
+    setRunning(true);
+    try {
+      const result = await apiFetch<{ processed: number; failed: number }>('/admin/jobs/process-outbox', { method: 'POST', body: '{}' });
+      await Promise.all([jobs.refetch(), inbox.refetch()]);
+      toast(`${result.processed} events processed, ${result.failed} failed`);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Outbox processing failed', 'error');
+    } finally { setRunning(false); }
+  }
+  return <div className="mt-6 grid gap-5 lg:grid-cols-2">
+    <Card className="p-5"><h2 className="font-extrabold">Integrations</h2>
+      {integrations.isError && <p role="alert">Integration status is unavailable.</p>}
+      <ul className="mt-3 space-y-2 text-sm">{integrations.data?.map((item) =>
+        <li key={item.name} className="flex items-center justify-between gap-3 rounded-xl border border-navy-100 p-3 dark:border-navy-700">
+          <span><strong>{item.name}</strong><span className="block text-navy-500 dark:text-navy-300">{item.mode ?? item.kind}</span></span>
+          <Badge tone={item.configured ? 'green' : 'amber'}>{item.configured ? 'Configured' : 'Unconfigured'}</Badge>
+        </li>)}</ul>
+    </Card>
+    <div className="space-y-5">
+      <Card className="p-5"><div className="flex items-center justify-between gap-2">
+        <h2 className="font-extrabold">Transactional outbox</h2>
+        <Btn variant="secondary" disabled={running} onClick={runOutbox}>Process pending events</Btn>
+      </div>
+      {jobs.isError && <p role="alert">Outbox status is unavailable.</p>}
+      <ul className="mt-3 space-y-2 text-sm">{jobs.data?.outbox.slice(0, 8).map((event) =>
+        <li key={event.id} className="flex justify-between gap-3 border-b border-navy-100 py-2 dark:border-navy-700">
+          <span>{event.type}</span><StatusBadge status={event.status} />
+        </li>)}</ul></Card>
+      <Card className="p-5"><h2 className="font-extrabold">Email sandbox</h2>
+        {inbox.isError && <p role="alert">The sandbox inbox is unavailable.</p>}
+        {inbox.data?.length === 0 && <p className="mt-3 text-sm">No sandbox messages yet.</p>}
+        <ul className="mt-3 space-y-2 text-sm">{inbox.data?.slice(0, 6).map((message) =>
+          <li key={message.id}><strong>{message.subject}</strong> <span className="text-navy-500 dark:text-navy-300">{message.to}</span></li>)}</ul>
+      </Card>
+    </div>
+  </div>;
+}
+
 export default function AdminPage() {
   const { auth, toast } = useApp();
   const [tab, setTab] = useState<'overview' | 'properties' | 'users' | 'money' | 'ops' | 'audit' | 'settings'>('overview');
@@ -39,6 +87,8 @@ export default function AdminPage() {
     queryFn: () => apiFetch<any[]>('/admin/properties') });
   const bookingsQuery = useQuery({ queryKey: ['admin-bookings', auth?.token], enabled: live,
     queryFn: async () => (await apiFetch<any[]>('/support/reservations')).map(normalizeBooking) });
+  const metrics = useQuery({ queryKey: ['admin-metrics', auth?.token], enabled: live,
+    queryFn: () => apiFetch<{ inventoryConflicts: number; pendingOutbox: number }>('/admin/metrics') });
   const bookings = live ? bookingsQuery.data ?? [] : demoBookings;
   const users: PlatformUser[] = live ? (usersQuery.data ?? []).map((u) => ({
     ...u, status: 'Active', joined: u.createdAt ?? '',
@@ -102,7 +152,7 @@ export default function AdminPage() {
                 <Area type="monotone" dataKey="gmv" stroke="#1f8ab3" fill="#a9e1ef" name="GMV" /></AreaChart></ResponsiveContainer></div></Card>
           <Card className="p-5"><h2 className="font-extrabold text-navy-950 dark:text-white">Bookings by status</h2>
             <div className="mt-4 h-72"><ResponsiveContainer width="100%" height="100%">
-              <PieChart><Pie data={statusPie} dataKey="value" nameKey="name" innerRadius={55} outerRadius={90} paddingAngle={2}>
+              <PieChart><Pie data={statusPie} dataKey="value" nameKey="name" innerRadius={55} outerRadius={90} paddingAngle={2} isAnimationActive={false}>
                 {statusPie.map((_, i) => <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />)}</Pie><Tooltip /><Legend /></PieChart></ResponsiveContainer></div></Card>
         </div>
         <div className="grid gap-5 xl:grid-cols-2">
@@ -111,12 +161,17 @@ export default function AdminPage() {
               <BarChart data={byDest} layout="vertical"><CartesianGrid strokeDasharray="3 3" /><XAxis type="number" tickFormatter={(v: number) => `₹${Math.round(v / 1000)}k`} /><YAxis type="category" dataKey="name" width={90} />
                 <Tooltip formatter={(v: any) => inr(Number(v))} /><Bar dataKey="revenue" fill="#3565a3" radius={[0, 6, 6, 0]} name="Revenue" /></BarChart></ResponsiveContainer></div></Card>
           <Card className="p-5"><h2 className="flex items-center gap-2 font-extrabold text-navy-950 dark:text-white"><AlertTriangle className="h-5 w-5 text-amber-500" /> Inventory consistency alerts</h2>
-            <ul className="mt-4 space-y-3 text-sm">
+            {live ? <div className="mt-4 space-y-2 text-sm">
+              {metrics.data
+                ? <><p><strong>{metrics.data.inventoryConflicts}</strong> inventory nights with allocations over capacity</p>
+                  <p><strong>{metrics.data.pendingOutbox}</strong> pending outbox events</p></>
+                : <p>{metrics.isError ? 'Inventory metrics are unavailable.' : 'Loading inventory metrics…'}</p>}
+            </div> : <ul className="mt-4 space-y-3 text-sm">
               {[['prop-07 · Premium View Room', '2 rooms oversold vs. hold ledger — consistency engine recommends pausing sales.'],
                 ['prop-01 · Signature Suite', 'Occupancy 82% with 1 room left; surge pricing rule armed (+12%).'],
                 ['prop-23 · Deluxe Room', 'Rate drift vs. pricing engine quote: ₹0 (within tolerance).']].map(([t, b]) => (
                 <li key={t} className="rounded-2xl bg-amber-50 px-4 py-3 dark:bg-amber-950"><strong className="text-navy-950 dark:text-white">{t}</strong><span className="block text-navy-600 dark:text-navy-200">{b}</span></li>))}
-            </ul></Card>
+            </ul>}</Card>
         </div>
       </div>}
 
@@ -171,7 +226,8 @@ export default function AdminPage() {
         </Table>
       </div>}
 
-      {tab === 'ops' && <div className="mt-6 grid gap-6 xl:grid-cols-2">
+      {tab === 'ops' && live && <LiveOperations token={auth.token} />}
+      {tab === 'ops' && !live && <div className="mt-6 grid gap-6 xl:grid-cols-2">
         <Card className="p-5"><h2 className="font-extrabold text-navy-950 dark:text-white">Integration status</h2>
           <ul className="mt-4 space-y-3 text-sm">
             {[['API (Express :4100)', 'Healthy', 'Envelope + request-id + idempotency enforced.'],
