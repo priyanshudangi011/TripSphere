@@ -8,6 +8,26 @@ datasource db {
   url = env("DATABASE_URL")
 }
 
+model BookingRuntimeRecord {
+  collection String
+  key        String
+  value      Json
+
+  @@id([collection, key])
+  @@map("booking_runtime_records")
+}
+
+model BookingRoomAssignment {
+  bookingKey String
+  roomTypeId String
+  roomNumber Int
+  checkIn    DateTime @db.Date
+  checkOut   DateTime @db.Date
+
+  @@id([bookingKey, roomNumber])
+  @@map("booking_room_assignments")
+}
+
 enum RoleName {
   TRAVELER
   PROPERTY_MANAGER

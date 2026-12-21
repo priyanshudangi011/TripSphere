@@ -1,8 +1,9 @@
 import crypto from "crypto";
+import type { PostgresStore } from "./postgres";
 import express, { NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import {
-  Role, computeQuote, cancellationCalc, nightsBetween, addDays, todayUTC, paiseToRupees,
+  Role, computeQuote, cancellationCalc, nightsBetween, addDays, todayUTC, localDate, paiseToRupees,
   assertTransition, RESERVATION_TRANSITIONS, PAYMENT_TRANSITIONS, REFUND_TRANSITIONS, HOLD_TRANSITIONS,
   InvalidTransitionError, loginSchema, refreshSchema, quoteSchema, holdSchema, reservationSchema,
   paymentSchema, webhookSchema, inventoryPatchSchema, supportCaseSchema,
@@ -11,9 +12,11 @@ import {
   Store, User, Reservation, Payment, Refund, createStore, verifyPassword, sha256, uid, nowIso,
   invKey, KeyedMutex, inventoryLockKeys, expireStale, pushAudit, enqueueOutbox, processOutboxOnce,
 } from "./store";
+import { rankProperties, requestQuote, ServiceError } from "./services";
 
+const propertyToday = () => localDate("Asia/Kolkata");
 export interface AppOptions {
-  holdTtlSeconds?: number; jwtSecret?: string; webhookSecret?: string; store?: Store;
+  holdTtlSeconds?: number; jwtSecret?: string; webhookSecret?: string; store?: Store; database?: PostgresStore;
 }
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -49,15 +52,13 @@ const wrap = (fn: (req: AuthedRequest, res: Response) => Promise<unknown>) =>
   (req: Request, res: Response, next: NextFunction) => { fn(req as AuthedRequest, res).catch(next); };
 
 export function createApp(options: AppOptions = {}) {
-  const store = options.store ?? createStore();
+  const store = options.database?.store ?? options.store ?? createStore();
+  const pricingUrl = process.env.PRICING_SERVICE_URL ?? process.env.PRICING_URL;
+  const searchUrl = process.env.SEARCH_SERVICE_URL ?? process.env.SEARCH_URL;
   const holdTtl = options.holdTtlSeconds ?? Number(process.env.HOLD_TTL_SECONDS ?? 600);
   const jwtSecret = options.jwtSecret ?? process.env.JWT_SECRET ?? "dev-only-jwt-secret-change-me";
   const webhookSecret = options.webhookSecret ?? process.env.WEBHOOK_SECRET ?? "sandbox-webhook-secret";
-  if (process.env.DATABASE_URL) {
-    console.info("[tripsphere-api] DATABASE_URL set: Postgres/Prisma path configured; demo store remains runtime fallback in this build (see apps/api/README.md).");
-  }
   const mutex = new KeyedMutex();
-  const revokedJti = new Set<string>();
   const rateBuckets = new Map<string, { count: number; resetAt: number }>();
   const corsOrigins = new Set((process.env.CORS_ORIGINS ?? "http://localhost:3100,http://127.0.0.1:3100").split(",").map((s) => s.trim()));
 
@@ -87,13 +88,14 @@ export function createApp(options: AppOptions = {}) {
       res.status(429).json({ success: false, error: { code: "RATE_LIMITED", message: "Too many requests" }, meta: { requestId: req.requestId } });
       return;
     }
-    expireStale(store); // lazy hold/reservation expiry on every access
     next();
   });
   app.use(express.json({
     limit: "100kb",
     verify: (req, _res, buf) => { (req as AuthedRequest).rawBody = buf.toString("utf8"); },
   }));
+  if (options.database) app.use(options.database.middleware.bind(options.database));
+  else app.use((_req, _res, next) => { expireStale(store); next(); });
 
   const ok = (req: AuthedRequest, res: Response, status: number, data: unknown, meta: Record<string, unknown> = {}) =>
     res.status(status).json({ success: true, data, meta: { requestId: req.requestId, ...meta } });
@@ -137,11 +139,13 @@ export function createApp(options: AppOptions = {}) {
       const header = req.header("authorization") ?? "";
       if (!header.startsWith("Bearer ")) throw err(401, "UNAUTHORIZED", "Bearer access token required");
       const payload = verifyJwt(header.slice(7), jwtSecret);
-      if (revokedJti.has(String(payload.jti))) throw err(401, "SESSION_REVOKED", "Session revoked");
+      if (store.revokedTokens.has(String(payload.jti))) throw err(401, "SESSION_REVOKED", "Session revoked");
       const user = store.users.get(String(payload.sub));
       if (!user) throw err(401, "UNAUTHORIZED", "Unknown user");
       req.user = user;
-      (req as AuthedRequest & { jti?: string }).jti = String(payload.jti);
+      (req as AuthedRequest & { token?: { jti: string; expiresAt: number } }).token = {
+        jti: String(payload.jti), expiresAt: Number(payload.exp) * 1000,
+      };
       next();
     } catch (e) { next(e); }
   }
@@ -154,32 +158,41 @@ export function createApp(options: AppOptions = {}) {
   // ---------- Serializers ----------
   const publicUser = (u: User) => ({ id: u.id, email: u.email, name: u.name, role: u.role, assignedPropertyIds: u.assignedPropertyIds });
   const roomTypesOf = (propertyId: string) => [...store.roomTypes.values()].filter((r) => r.propertyId === propertyId);
-  function ensureInventory(roomTypeId: string, date: string) {
-    let inv = store.inventory.get(invKey(roomTypeId, date));
+  function readInventory(roomTypeId: string, date: string) {
+    const inv = store.inventory.get(invKey(roomTypeId, date));
     if (!inv) {
       const rt = store.roomTypes.get(roomTypeId)!;
-      inv = { propertyId: rt.propertyId, roomTypeId, date, total: rt.totalRooms, held: 0, booked: 0, ratePaise: rt.baseRatePaise };
-      store.inventory.set(invKey(roomTypeId, date), inv);
+      return { propertyId: rt.propertyId, roomTypeId, date, total: rt.totalRooms, held: 0, booked: 0, ratePaise: rt.baseRatePaise };
     }
     return inv;
   }
+  function ensureInventory(roomTypeId: string, date: string) {
+    const inv = readInventory(roomTypeId, date);
+    store.inventory.set(invKey(roomTypeId, date), inv);
+    return inv;
+  }
   const availableOn = (roomTypeId: string, date: string) => {
-    const inv = ensureInventory(roomTypeId, date);
+    const inv = readInventory(roomTypeId, date);
     return Math.max(0, inv.total - inv.held - inv.booked);
   };
   function propertyView(p: Store["properties"][number], checkIn?: string, checkOut?: string, guests = 2, rooms = 1) {
     const dest = store.destinations.find((d) => d.id === p.destinationId);
     const rts = roomTypesOf(p.id).map((rt) => {
       let minAvailable: number | null = null;
-      if (checkIn && checkOut) minAvailable = Math.min(...nightsBetween(checkIn, checkOut).map((n) => availableOn(rt.id, n)));
+      const dates = checkIn && checkOut ? nightsBetween(checkIn, checkOut) : [];
+      if (dates.length) minAvailable = Math.min(...dates.map((n) => availableOn(rt.id, n)));
+      const ratePaise = dates.length
+        ? Math.round(dates.reduce((sum, day) => sum + readInventory(rt.id, day).ratePaise, 0) / dates.length)
+        : rt.baseRatePaise;
       return {
         id: rt.id, propertyId: rt.propertyId, name: rt.name, kind: rt.kind, maxGuests: rt.maxGuests,
         bedType: rt.bedType, sizeSqm: rt.sizeSqm, baseRatePaise: rt.baseRatePaise,
-        baseRate: paiseToRupees(rt.baseRatePaise), totalRooms: rt.totalRooms, amenities: rt.amenities,
+        baseRate: paiseToRupees(ratePaise), totalRooms: rt.totalRooms, amenities: rt.amenities,
         availableRooms: minAvailable, fitsGuests: rt.maxGuests * rooms >= guests,
       };
     });
-    const minRatePaise = Math.min(...rts.map((r) => r.baseRatePaise));
+    const availableTypes = rts.filter((r) => (r.availableRooms ?? 0) >= rooms && r.fitsGuests);
+    const minRatePaise = Math.min(...(availableTypes.length ? availableTypes : rts).map((r) => Math.round(r.baseRate * 100)));
     return {
       ...p, destination: dest ? { id: dest.id, name: dest.name, state: dest.state } : null,
       destinationName: dest?.name ?? null, roomTypes: rts,
@@ -211,20 +224,21 @@ export function createApp(options: AppOptions = {}) {
     if (user.role === "PROPERTY_MANAGER") return user.assignedPropertyIds.includes(r.propertyId);
     return r.userId === user.id;
   }
-  function buildQuote(propertyId: string, roomTypeId: string, checkIn: string, checkOut: string, guests: number, rooms: number, promoCode?: string | null) {
+  async function buildQuote(propertyId: string, roomTypeId: string, checkIn: string, checkOut: string, guests: number, rooms: number, promoCode?: string | null, requestId?: string) {
     const prop = store.properties.find((p) => p.id === propertyId);
     if (!prop) throw err(404, "PROPERTY_NOT_FOUND", "Property not found");
     const rt = store.roomTypes.get(roomTypeId);
     if (!rt || rt.propertyId !== propertyId) throw err(404, "ROOM_TYPE_NOT_FOUND", "Room type not found for property");
     if (rt.maxGuests * rooms < guests) throw err(400, "CAPACITY_EXCEEDED", `Room type sleeps ${rt.maxGuests} per room`);
-    const quote = computeQuote({
+    const pricingInput = {
       checkIn, checkOut, guests, rooms, promoCode,
-      basePaiseForNight: (date) => ensureInventory(roomTypeId, date).ratePaise,
-      occupancyForNight: (date) => {
-        const inv = ensureInventory(roomTypeId, date);
+      basePaiseForNight: (date: string) => readInventory(roomTypeId, date).ratePaise,
+      occupancyForNight: (date: string) => {
+        const inv = readInventory(roomTypeId, date);
         return inv.total === 0 ? 1 : (inv.held + inv.booked) / inv.total;
       },
-    });
+    };
+    const quote = pricingUrl ? await requestQuote(pricingUrl, pricingInput, requestId) : computeQuote(pricingInput);
     const minAvailable = Math.min(...nightsBetween(checkIn, checkOut).map((n) => availableOn(roomTypeId, n)));
     return { prop, rt, quote, minAvailable };
   }
@@ -234,7 +248,7 @@ export function createApp(options: AppOptions = {}) {
   // ---------- Health ----------
   router.get("/health", (req: AuthedRequest, res) => ok(req, res, 200, {
     status: "ok", service: "tripsphere-api", mode: store.mode, syntheticDemoData: true,
-    database: process.env.DATABASE_URL ? "postgres-configured (demo fallback active)" : "not configured (synthetic demo-data mode)",
+    database: options.database ? "postgresql" : "not configured (synthetic demo-data mode)",
     redis: process.env.REDIS_URL ? "configured" : "not configured (interval outbox fallback)",
     timestamp: nowIso(),
   }));
@@ -275,12 +289,14 @@ export function createApp(options: AppOptions = {}) {
     ok(req, res, 200, issueTokens(user, session.familyId));
   }));
   router.post("/auth/logout", auth, wrap(async (req, res) => {
-    const jti = (req as AuthedRequest & { jti?: string }).jti;
-    if (jti) revokedJti.add(jti);
+    const token = (req as AuthedRequest & { token?: { jti: string; expiresAt: number } }).token;
+    if (token) store.revokedTokens.set(token.jti, token.expiresAt);
     const rt = (req.body as { refreshToken?: string } | undefined)?.refreshToken;
     if (rt) {
       const session = store.sessions.get(sha256(rt));
-      if (session) for (const s of store.sessions.values()) if (s.familyId === session.familyId) s.revokedAt = Date.now();
+      if (session?.userId === req.user!.id) {
+        for (const s of store.sessions.values()) if (s.familyId === session.familyId) s.revokedAt = Date.now();
+      }
     }
     pushAudit(store, req.user!.id, "LOGOUT", "user", req.user!.id);
     ok(req, res, 200, { loggedOut: true });
@@ -328,7 +344,30 @@ export function createApp(options: AppOptions = {}) {
     if (sort === "price_asc") views.sort((a, b) => a.minPricePaise - b.minPricePaise);
     else if (sort === "price_desc") views.sort((a, b) => b.minPricePaise - a.minPricePaise);
     else if (sort === "rating") views.sort((a, b) => b.rating - a.rating);
-    else views.sort((a, b) => b.rating * Math.log10(b.reviewCount + 10) - a.rating * Math.log10(a.reviewCount + 10));
+    else if (searchUrl && views.length) {
+      const ranked = await rankProperties(searchUrl, views.map((view) => {
+        const eligible = view.roomTypes.filter((room) => room.fitsGuests);
+        const totalRooms = eligible.reduce((total, room) => total + room.totalRooms, 0);
+        const availableRooms = eligible.reduce((total, room) => {
+          return total + (room.availableRooms ?? availableOn(room.id, propertyToday()));
+        }, 0);
+        return {
+          id: view.id, name: view.name, destinationId: view.destinationId,
+          destinationName: view.destinationName ?? view.destinationId, type: view.type, stars: view.stars,
+          rating: view.rating, reviewCount: view.reviewCount, pricePerNightInr: Math.round(view.minPrice),
+          amenities: view.amenities, totalRooms, availableRooms,
+          cancellationPolicy: view.freeCancellation ? "free" : "moderate",
+        };
+      }), amenities, req.requestId);
+      const byId = new Map(views.map((view) => [view.id, view]));
+      const ordered = ranked.flatMap(({ id, score, reasons }) => {
+        const view = byId.get(id);
+        if (!view) return [];
+        byId.delete(id);
+        return [{ ...view, score, reasons }];
+      });
+      views = [...ordered, ...byId.values()];
+    } else views.sort((a, b) => b.rating * Math.log10(b.reviewCount + 10) - a.rating * Math.log10(a.reviewCount + 10));
     const total = views.length;
     ok(req, res, 200, views.slice((page - 1) * pageSize, page * pageSize), { page, pageSize, total });
   }));
@@ -358,7 +397,7 @@ export function createApp(options: AppOptions = {}) {
   }));
   router.post("/quotes", wrap(async (req, res) => {
     const input = parse(quoteSchema, req.body);
-    const { quote, minAvailable } = buildQuote(input.propertyId, input.roomTypeId, input.checkIn, input.checkOut, input.guests, input.rooms, input.promoCode);
+    const { quote, minAvailable } = await buildQuote(input.propertyId, input.roomTypeId, input.checkIn, input.checkOut, input.guests, input.rooms, input.promoCode, req.requestId);
     ok(req, res, 200, { propertyId: input.propertyId, roomTypeId: input.roomTypeId, checkIn: input.checkIn, checkOut: input.checkOut, available: minAvailable >= input.rooms, availableRooms: minAvailable, quote });
   }));
 
@@ -406,8 +445,8 @@ export function createApp(options: AppOptions = {}) {
   router.post("/holds", auth, requireRole("TRAVELER"), wrap(async (req, res) => {
     await sendIdempotent(req, res, "POST /holds", async () => {
       const input = parse(holdSchema, req.body);
-      if (input.checkIn < todayUTC()) throw err(400, "PAST_DATE", "checkIn cannot be in the past");
-      const { prop, quote } = buildQuote(input.propertyId, input.roomTypeId, input.checkIn, input.checkOut, input.guests, input.rooms, input.promoCode);
+      if (input.checkIn < propertyToday()) throw err(400, "PAST_DATE", "checkIn cannot be in the past");
+      const { prop, quote } = await buildQuote(input.propertyId, input.roomTypeId, input.checkIn, input.checkOut, input.guests, input.rooms, input.promoCode, req.requestId);
       if (prop.approvalStatus !== "APPROVED") throw err(409, "PROPERTY_NOT_BOOKABLE", "Property is not approved for booking");
       const nights = nightsBetween(input.checkIn, input.checkOut);
       // Deterministic sorted lock keys per roomType+night: no oversell, no deadlock.
@@ -486,8 +525,9 @@ export function createApp(options: AppOptions = {}) {
         // Duplicate payment protection: already paid => return original, never charge twice.
         const succeeded = [...store.payments.values()].find(
           (p) => p.reservationId === reservation.id && ["SUCCEEDED", "REFUNDED", "PARTIALLY_REFUNDED"].includes(p.status));
-        if (succeeded && reservation.status !== "EXPIRED" && reservation.status !== "CANCELLED") {
-          return { status: 200, data: { payment: succeeded, reservation: reservationView(reservation, req.user), duplicate: true, compensationRefund: null } };
+        if (succeeded) {
+          const compensationRefund = [...store.refunds.values()].find((r) => r.paymentId === succeeded.id && r.reason.startsWith("compensation_")) ?? null;
+          return { status: 200, data: { payment: succeeded, reservation: reservationView(reservation, req.user), duplicate: true, compensationRefund } };
         }
         const payment: Payment = {
           id: uid("pay"), reservationId: reservation.id, providerRef: `sandbox_${crypto.randomUUID().slice(0, 18)}`,
@@ -528,11 +568,16 @@ export function createApp(options: AppOptions = {}) {
       const again = store.webhookEvents.get(input.eventId);
       if (again) return { ...again.result, deduped: true };
       let payment = [...store.payments.values()].find((p) => p.providerRef === input.providerRef);
-      let reservation = payment ? store.reservations.get(payment.reservationId)
+      const reservation = payment ? store.reservations.get(payment.reservationId)
         : input.reservationId ? store.reservations.get(input.reservationId) : undefined;
       if (!reservation) throw err(404, "RESERVATION_NOT_FOUND", "No payment/reservation for providerRef");
       expireStale(store);
       const amountPaise = Math.round(input.amount * 100);
+      if ((input.reservationId && input.reservationId !== reservation.id) ||
+        amountPaise !== reservation.quote.totalPaise ||
+        (payment && amountPaise !== payment.amountPaise)) {
+        throw err(409, "PAYMENT_MISMATCH", "Provider payment does not match the reservation");
+      }
       if (!payment) {
         payment = {
           id: uid("pay"), reservationId: reservation.id, providerRef: input.providerRef,
@@ -544,11 +589,18 @@ export function createApp(options: AppOptions = {}) {
       const success = input.status === "success" || input.status === "succeeded";
       let compensationRefund: Refund | null = null; let duplicate = false;
       if (success) {
-        if (payment.status === "PENDING") { assertTransition(PAYMENT_TRANSITIONS, "payment", payment.status, "SUCCEEDED"); payment.status = "SUCCEEDED"; }
-        else duplicate = true;
-        payment.updatedAt = nowIso();
-        const applied = applyPaymentSuccess(reservation, payment);
-        compensationRefund = applied.compensationRefund; duplicate = duplicate || applied.duplicate;
+        if (payment.status === "PENDING" || payment.status === "FAILED") {
+          payment.status = "SUCCEEDED";
+          payment.updatedAt = nowIso();
+          if (["CONFIRMED", "CHECKED_IN", "CHECKED_OUT"].includes(reservation.status)) {
+            compensationRefund = createRefundRecord(reservation, payment, payment.amountPaise, "compensation_duplicate_payment");
+          } else {
+            compensationRefund = applyPaymentSuccess(reservation, payment).compensationRefund;
+          }
+        } else {
+          duplicate = true;
+          compensationRefund = [...store.refunds.values()].find((r) => r.paymentId === payment.id && r.reason.startsWith("compensation_")) ?? null;
+        }
       } else if (payment.status === "PENDING") {
         assertTransition(PAYMENT_TRANSITIONS, "payment", payment.status, "FAILED");
         payment.status = "FAILED"; payment.updatedAt = nowIso();
@@ -576,7 +628,7 @@ export function createApp(options: AppOptions = {}) {
         throw err(409, "INVALID_TRANSITION", `Cannot cancel a ${reservation.status} reservation`);
       }
       const calc = cancellationCalc({
-        checkIn: reservation.checkIn, today: todayUTC(),
+        checkIn: reservation.checkIn, today: propertyToday(),
         roomSubtotalPaise: reservation.quote.roomSubtotalPaise - reservation.quote.discountPaise,
         totalPaise: reservation.quote.totalPaise,
       });
@@ -726,7 +778,11 @@ export function createApp(options: AppOptions = {}) {
     const result = await mutex.run(inventoryLockKeys(input.roomTypeId, [input.date]), () => {
       expireStale(store);
       const inv = ensureInventory(input.roomTypeId, input.date);
-      if (input.available !== undefined) inv.total = inv.held + inv.booked + input.available; // pooled capacity floor = held+booked
+      if (input.available !== undefined) {
+        const capacity = inv.held + inv.booked + input.available;
+        if (options.database && capacity > rt.totalRooms) throw err(409, "CAPACITY_EXCEEDED", "Availability exceeds physical room capacity");
+        inv.total = capacity;
+      }
       if (input.rate !== undefined) inv.ratePaise = Math.round(input.rate * 100);
       pushAudit(store, req.user!.id, "INVENTORY_UPDATED", "inventory", `${input.roomTypeId}|${input.date}`, { ...input });
       return { propertyId: input.propertyId, roomTypeId: input.roomTypeId, date: input.date, total: inv.total, held: inv.held, booked: inv.booked, available: Math.max(0, inv.total - inv.held - inv.booked), ratePaise: inv.ratePaise, rate: paiseToRupees(inv.ratePaise) };
@@ -903,7 +959,15 @@ export function createApp(options: AppOptions = {}) {
   });
   // Safe error handler: no stacks or internals leaked.
   app.use((error: unknown, req: AuthedRequest, res: Response, _next: NextFunction) => {
-    if (error instanceof ApiError) {
+    if (error instanceof ServiceError) {
+      const promo = error.code === "INVALID_PROMO";
+      res.status(promo ? 400 : 503).json({
+        success: false, error: {
+          code: promo ? "INVALID_PROMO" : "SERVICE_UNAVAILABLE",
+          message: promo ? "Promo code is invalid" : error.message,
+        }, meta: { requestId: req.requestId },
+      });
+    } else if (error instanceof ApiError) {
       res.status(error.status).json({ success: false, error: { code: error.code, message: error.message }, meta: { requestId: req.requestId } });
     } else if (error instanceof InvalidTransitionError) {
       res.status(409).json({ success: false, error: { code: error.code, message: error.message }, meta: { requestId: req.requestId } });
@@ -920,7 +984,3 @@ export function createApp(options: AppOptions = {}) {
   return { app, store, mutex };
 }
 
-const defaultInstance = createApp();
-export const app = defaultInstance.app;
-export const store = defaultInstance.store;
-export default app;

@@ -120,6 +120,7 @@ class QuoteRequest:
     extra_beds: int = 0
     promo_code: str | None = None
     currency: str = "INR"
+    nightly_rates: Mapping[str, MoneyLike] | None = None
 
 
 @dataclass(frozen=True)
@@ -247,14 +248,17 @@ def quote(req: QuoteRequest) -> Quote:
     nights: list[NightBreakdown] = []
     day = req.check_in
     while day < req.check_out:
+        nightly_base = to_decimal((req.nightly_rates or {}).get(day.isoformat(), base), "nightly_rate")
+        if nightly_base <= 0:
+            raise PricingError("nightly_rate must be > 0")
         seasonal = seasonal_multiplier(day)
         weekend = WEEKEND_MULTIPLIER if is_weekend_night(day) else Decimal("1")
         occ_rate = _occupancy_for(req, day)
         occ_mult = OCCUPANCY_MULTIPLIER if occ_rate > OCCUPANCY_THRESHOLD else Decimal("1")
-        adjusted = money(base * seasonal * weekend * occ_mult)
+        adjusted = money(nightly_base * seasonal * weekend * occ_mult)
         room_charge = money(adjusted * req.rooms)
         nights.append(NightBreakdown(
-            date=day, base_rate=money(base), seasonal_multiplier=seasonal,
+            date=day, base_rate=money(nightly_base), seasonal_multiplier=seasonal,
             weekend_multiplier=weekend, occupancy_multiplier=occ_mult,
             occupancy_rate=occ_rate, adjusted_rate=adjusted, rooms=req.rooms,
             room_charge=room_charge, extra_guest_charge=guest_charge,

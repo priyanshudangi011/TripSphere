@@ -1,4 +1,5 @@
 import { createStore, processOutboxOnce, Store } from "./store";
+import { PostgresStore } from "./postgres";
 
 /**
  * Background worker.
@@ -8,32 +9,49 @@ import { createStore, processOutboxOnce, Store } from "./store";
  * Handlers are idempotent (see processOutboxOnce in store.ts) with bounded
  * retries (3) and exponential backoff.
  *
- * Honest limitation: in synthetic demo-data mode the API and worker each hold
- * their own in-memory store, so cross-process outbox delivery needs the
- * Postgres/Prisma runtime path (DATABASE_URL) + Redis. The API also processes
- * its outbox via POST /admin/jobs/process-outbox and lazy expiry never
- * depends on the worker.
+ * PostgreSQL owns the outbox and its delivery status. Redis wakes the worker.
  */
-export async function startWorker(store: Store = createStore()): Promise<{ mode: string; stop: () => Promise<void> }> {
+export async function startWorker(store?: Store): Promise<{ mode: string; stop: () => Promise<void> }> {
+  const url = process.env.DATABASE_URL;
+  if (!url && process.env.NODE_ENV === "production") throw new Error("DATABASE_URL is required");
+  const database = url ? new PostgresStore(url) : undefined;
+  await database?.ready();
+  const demo = database ? undefined : (store ?? createStore());
+  const processBatch = async () => {
+    if (database) await database.run(processOutboxOnce);
+    else if (demo) await processOutboxOnce(demo);
+  };
+  const logFailure = (error: unknown) => {
+    console.error("[tripsphere-worker] background operation failed", error instanceof Error ? error.name : "unknown");
+  };
   const redisUrl = process.env.REDIS_URL;
   if (redisUrl) {
     const { Queue, Worker } = await import("bullmq");
     const { default: IORedis } = await import("ioredis");
     const connection = new IORedis(redisUrl, { maxRetriesPerRequest: null });
     const queue = new Queue("tripsphere-outbox", { connection });
-    const worker = new Worker("tripsphere-outbox", async () => { await processOutboxOnce(store); }, { connection });
+    const worker = new Worker("tripsphere-outbox", processBatch, { connection });
+    worker.on("error", logFailure);
+    queue.on("error", logFailure);
     const timer = setInterval(() => {
-      void queue.add("process-outbox", {}, { attempts: 3, backoff: { type: "exponential", delay: 1000 }, removeOnComplete: 100 });
+      void queue.add("process-outbox", {}, {
+        jobId: "booking-outbox-sweep",
+        attempts: 3, backoff: { type: "exponential", delay: 1000 },
+        removeOnComplete: true, removeOnFail: true,
+      }).catch(logFailure);
     }, 5000);
     console.info("[tripsphere-worker] BullMQ mode (REDIS_URL set)");
     return {
       mode: "bullmq",
-      stop: async () => { clearInterval(timer); await worker.close(); await queue.close(); connection.disconnect(); },
+      stop: async () => { clearInterval(timer); await worker.close(); await queue.close(); connection.disconnect(); await database?.close(); },
     };
   }
-  console.info("[tripsphere-worker] Interval outbox fallback (REDIS_URL unset, synthetic demo-data mode)");
-  const timer = setInterval(() => { void processOutboxOnce(store); }, 5000);
-  return { mode: "interval-outbox-fallback", stop: async () => { clearInterval(timer); } };
+  console.info("[tripsphere-worker] Interval outbox polling (REDIS_URL unset)");
+  let batch: Promise<void> | undefined;
+  const timer = setInterval(() => {
+    batch ??= processBatch().catch(logFailure).finally(() => { batch = undefined; });
+  }, 5000);
+  return { mode: "interval-outbox", stop: async () => { clearInterval(timer); await batch; await database?.close(); } };
 }
 
 if (require.main === module) {

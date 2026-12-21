@@ -1,0 +1,9 @@
+**/node_modules
+**/.npm-cache
+**/.next
+**/dist
+**/test-results
+**/playwright-report
+**/.env
+**/.env.*
+.git

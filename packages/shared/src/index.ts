@@ -22,6 +22,7 @@ export interface QuoteNight {
   extraGuestPaise: number; lineTotalPaise: number;
 }
 export interface Quote {
+  rulesVersion?: string;
   currency: Currency; nights: QuoteNight[]; nightCount: number; rooms: number; guests: number;
   roomSubtotalPaise: number; discountPaise: number; promoCode: string | null;
   taxesPaise: number; serviceFeePaise: number; totalPaise: number;
@@ -42,6 +43,13 @@ export function addDays(d: string, n: number): string {
   return dt.toISOString().slice(0, 10);
 }
 export function todayUTC(now = new Date()): string { return now.toISOString().slice(0, 10); }
+export function localDate(timeZone: string, now = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(now);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((entry) => entry.type === type)?.value;
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
 /** Nights occupied by a stay: checkIn inclusive, checkOut exclusive. */
 export function nightsBetween(checkIn: string, checkOut: string): string[] {
   parseDateUTC(checkIn); parseDateUTC(checkOut);

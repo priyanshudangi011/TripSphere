@@ -21,16 +21,17 @@ services:
       args:
         # Baked into the browser bundle at build time; must be reachable from
         # the evaluator's browser, hence localhost (not the compose DNS name).
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4100/api/v1}
-    image: tripsphere/web:local
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+        NEXT_PUBLIC_PRIVATE_EVALUATOR: ${NEXT_PUBLIC_PRIVATE_EVALUATOR:-false}
+    image: tripsphere/web:${TRIPSPHERE_IMAGE_TAG:-local}
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       PORT: "3100"
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4100/api/v1}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
       # Server-side (SSR) calls stay inside the compose network.
       API_INTERNAL_URL: http://api:4100/api/v1
     ports:
-      - "${WEB_PORT:-3100}:3100"
+      - "127.0.0.1:${WEB_PORT:-3100}:3100"
     depends_on:
       api:
         condition: service_healthy
@@ -48,7 +49,7 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    image: tripsphere/api:local
+    image: tripsphere/api:${TRIPSPHERE_IMAGE_TAG:-local}
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       PORT: "4100"
@@ -56,17 +57,17 @@ services:
       REDIS_URL: redis://redis:6379/0
       PRICING_SERVICE_URL: http://pricing:5401
       SEARCH_SERVICE_URL: http://search:5402
+      SERVICE_TOKEN: ${SERVICE_TOKEN:-dev-service-token}
       # Dev-only defaults. Override every secret outside local development.
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev-only-access-secret-change-me}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev-only-refresh-secret-change-me}
-      JWT_ACCESS_TTL_SECONDS: ${JWT_ACCESS_TTL_SECONDS:-900}
-      JWT_REFRESH_TTL_SECONDS: ${JWT_REFRESH_TTL_SECONDS:-604800}
-      SANDBOX_WEBHOOK_SECRET: ${SANDBOX_WEBHOOK_SECRET:-dev-only-webhook-secret-change-me}
+      JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-me}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-sandbox-webhook-secret}
       HOLD_TTL_SECONDS: ${HOLD_TTL_SECONDS:-600}
-      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3100}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3100,http://127.0.0.1:3100}
     ports:
-      - "${API_PORT:-4100}:4100"
+      - "127.0.0.1:${API_PORT:-4100}:4100"
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -85,13 +86,30 @@ services:
       start_period: 20s
     logging: *default-logging
 
+  migrate:
+    image: tripsphere/api:${TRIPSPHERE_IMAGE_TAG:-local}
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    command: ["sh", "-ec", "npm --prefix /repo/packages/database run migrate && node dist/seed.js"]
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-tripsphere}:${POSTGRES_PASSWORD:-tripsphere_dev_only}@postgres:5432/${POSTGRES_DB:-tripsphere}?schema=public
+      EVALUATOR_PASSWORD: ${EVALUATOR_PASSWORD:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [data]
+    logging: *default-logging
+
   worker:
     # BullMQ worker reuses the API image; the API builder must expose a
     # `worker` npm script (hold expiry, notifications, refund retries).
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    image: tripsphere/api:local
+    image: tripsphere/api:${TRIPSPHERE_IMAGE_TAG:-local}
     command: ["npm", "run", "worker"]
     environment:
       NODE_ENV: ${NODE_ENV:-development}
@@ -99,6 +117,8 @@ services:
       REDIS_URL: redis://redis:6379/0
       HOLD_TTL_SECONDS: ${HOLD_TTL_SECONDS:-600}
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -117,12 +137,13 @@ services:
     build:
       context: ./services/pricing
       dockerfile: Dockerfile
-    image: tripsphere/pricing:local
+    image: tripsphere/pricing:${TRIPSPHERE_IMAGE_TAG:-local}
     environment:
       PORT: "5401"
+      SERVICE_TOKEN: ${SERVICE_TOKEN:-dev-service-token}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     ports:
-      - "${PRICING_PORT:-5401}:5401"
+      - "127.0.0.1:${PRICING_PORT:-5401}:5401"
     networks: [app]
     restart: unless-stopped
     healthcheck:
@@ -137,14 +158,15 @@ services:
     build:
       context: ./services/search
       dockerfile: Dockerfile
-    image: tripsphere/search:local
+    image: tripsphere/search:${TRIPSPHERE_IMAGE_TAG:-local}
     environment:
       PORT: "5402"
+      SERVICE_TOKEN: ${SERVICE_TOKEN:-dev-service-token}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       DATABASE_URL: postgresql://${POSTGRES_USER:-tripsphere}:${POSTGRES_PASSWORD:-tripsphere_dev_only}@postgres:5432/${POSTGRES_DB:-tripsphere}
       REDIS_URL: redis://redis:6379/1
     ports:
-      - "${SEARCH_PORT:-5402}:5402"
+      - "127.0.0.1:${SEARCH_PORT:-5402}:5402"
     depends_on:
       postgres:
         condition: service_healthy
@@ -167,7 +189,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-tripsphere}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tripsphere_dev_only}
     ports:
-      - "${POSTGRES_PORT:-5433}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       # Runs only on first initialisation of an empty data volume.
@@ -186,7 +208,7 @@ services:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "${REDIS_PORT:-6380}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6380}:6379"
     volumes:
       - redisdata:/data
     networks: [data]
@@ -203,16 +225,20 @@ networks:
   # Browser-facing tier: only web + api.
   edge:
     driver: bridge
+    ipam:
+      config: [{ subnet: "${TRIPSPHERE_EDGE_SUBNET:-10.245.11.32/28}" }]
   # Internal service-to-service tier (pricing/search/worker/api).
   app:
     driver: bridge
+    ipam:
+      config: [{ subnet: "${TRIPSPHERE_APP_SUBNET:-10.245.11.48/28}" }]
   # Data tier: no route to the outside world.
   data:
     driver: bridge
     internal: true
+    ipam:
+      config: [{ subnet: "${TRIPSPHERE_DATA_SUBNET:-10.245.11.64/28}" }]
 
 volumes:
   pgdata:
-    name: tripsphere_pgdata
   redisdata:
-    name: tripsphere_redisdata

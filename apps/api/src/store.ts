@@ -4,13 +4,6 @@ import {
   addDays, todayUTC, nightsBetween,
 } from "@tripsphere/shared";
 
-/**
- * Synthetic demo-data store (clearly labeled). Used when DATABASE_URL is unset.
- * When DATABASE_URL is set the API logs that the Postgres/Prisma path is
- * configured, but this in-memory store remains the runtime fallback in this
- * build (see README.md — documented honestly, not silently faked).
- */
-
 export interface User { id: string; email: string; name: string; role: Role; passwordHash: string; assignedPropertyIds: string[]; createdAt: string; }
 export interface Session { id: string; userId: string; familyId: string; refreshHash: string; expiresAt: number; usedAt: number | null; revokedAt: number | null; createdAt: string; }
 export interface Destination { id: string; name: string; state: string; country: string; description: string; image: string; }
@@ -49,7 +42,7 @@ export interface WebhookEvent { eventId: string; providerRef: string; status: st
 export interface IdempotencyRecord { fingerprint: string; status: number; body: unknown; createdAt: number; }
 
 export interface Store {
-  mode: "demo-data" | "postgres-configured-demo-fallback";
+  mode: "demo-data" | "postgres";
   users: Map<string, User>; usersByEmail: Map<string, User>;
   sessions: Map<string, Session>; // by refreshHash
   destinations: Destination[]; properties: Property[]; roomTypes: Map<string, RoomType>;
@@ -61,6 +54,7 @@ export interface Store {
   webhookEvents: Map<string, WebhookEvent>;
   idempotency: Map<string, IdempotencyRecord>;
   wishlists: Map<string, Set<string>>;
+  revokedTokens: Map<string, number>;
   jobExecutions: { id: string; name: string; status: string; detail: string; createdAt: string }[];
 }
 
@@ -119,15 +113,15 @@ const NAME_B = ["Palms Resort", "Grand Hotel", "Lakeview Suites", "Heritage Have
 const TYPES = ["Hotel", "Resort", "Homestay", "Villa", "Boutique Hotel"];
 const AMENITIES = ["wifi", "pool", "breakfast", "parking", "spa", "gym", "restaurant", "beach_access", "pet_friendly", "air_conditioning", "room_service", "bar"];
 
-export function createStore(): Store {
+export function createStore(password = "Demo@1234"): Store {
   const rnd = mulberry32(20261220);
   const store: Store = {
-    mode: process.env.DATABASE_URL ? "postgres-configured-demo-fallback" : "demo-data",
+    mode: "demo-data",
     users: new Map(), usersByEmail: new Map(), sessions: new Map(),
     destinations: [], properties: [], roomTypes: new Map(), inventory: new Map(),
     holds: new Map(), reservations: new Map(), payments: new Map(), refunds: new Map(),
     supportCases: new Map(), notifications: [], audit: [], outbox: [], ratePlans: [],
-    webhookEvents: new Map(), idempotency: new Map(), wishlists: new Map(), jobExecutions: [],
+    webhookEvents: new Map(), idempotency: new Map(), wishlists: new Map(), revokedTokens: new Map(), jobExecutions: [],
   };
 
   const demoUsers: [string, string, Role, string[]][] = [
@@ -140,7 +134,7 @@ export function createStore(): Store {
   demoUsers.forEach(([email, name, role, assigned], i) => {
     const u: User = {
       id: `user-${i + 1}`, email, name, role,
-      passwordHash: hashPassword("Demo@1234"), assignedPropertyIds: assigned, createdAt: nowIso(),
+      passwordHash: hashPassword(password), assignedPropertyIds: assigned, createdAt: nowIso(),
     };
     store.users.set(u.id, u); store.usersByEmail.set(email, u);
   });
@@ -314,6 +308,9 @@ export const inventoryLockKeys = (roomTypeId: string, nights: string[]) =>
 
 /** Lazy expiry: runs on every request access, so holds release even with no worker. */
 export function expireStale(store: Store, now = Date.now()): { holdsExpired: number; reservationsExpired: number } {
+  for (const [jti, expiry] of store.revokedTokens) {
+    if (expiry <= now) store.revokedTokens.delete(jti);
+  }
   let holdsExpired = 0, reservationsExpired = 0;
   for (const hold of store.holds.values()) {
     if (hold.status === "ACTIVE" && Date.parse(hold.expiresAt) <= now) {

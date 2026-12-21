@@ -7,6 +7,7 @@ ever happens; the engine itself rejects ``float``.
 from __future__ import annotations
 
 import os
+import hmac
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -41,6 +42,13 @@ def _error(code: str, message: str, request_id: str, status: int) -> JSONRespons
 async def request_id_middleware(request: Request, call_next):
     request_id = request.headers.get("x-request-id") or str(uuid.uuid4())
     request.state.request_id = request_id
+    token = os.environ.get("SERVICE_TOKEN")
+    if token and request.url.path not in {"/health", "/ready"}:
+        supplied = request.headers.get("x-service-token", "")
+        if not hmac.compare_digest(supplied.encode(), token.encode()):
+            response = _error("UNAUTHORIZED", "missing or invalid service token", request_id, 401)
+            response.headers["x-request-id"] = request_id
+            return response
     response = await call_next(request)
     response.headers["x-request-id"] = request_id
     return response
@@ -78,6 +86,7 @@ def _money_field(v: Any) -> Any:
 class QuoteIn(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     base_rate: Decimal = Field(alias="baseRate", gt=0)
+    nightly_rates: dict[str, Decimal] | None = Field(default=None, alias="nightlyRates")
     check_in: date = Field(alias="checkIn")
     check_out: date = Field(alias="checkOut")
     guests: int = Field(default=2, ge=1, le=50)
@@ -88,7 +97,7 @@ class QuoteIn(BaseModel):
     promo_code: str | None = Field(default=None, alias="promoCode", max_length=32)
     currency: str = "INR"
 
-    _coerce = field_validator("base_rate", "occupancy_rate", mode="before")(
+    _coerce = field_validator("base_rate", "nightly_rates", "occupancy_rate", mode="before")(
         classmethod(lambda cls, v: _money_field(v) if not isinstance(v, dict)
                     else {k: _money_field(x) for k, x in v.items()}))
 
@@ -124,7 +133,7 @@ async def post_quote(body: QuoteIn, request: Request):
         base_rate=body.base_rate, check_in=body.check_in, check_out=body.check_out,
         guests=body.guests, rooms=body.rooms, occupancy_rate=body.occupancy_rate,
         extra_beds=body.extra_beds, promo_code=body.promo_code,
-        currency=body.currency))
+        currency=body.currency, nightly_rates=body.nightly_rates))
     return _envelope(result.snapshot(), request.state.request_id)
 
 
