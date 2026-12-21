@@ -28,7 +28,7 @@ paths:
       summary: Liveness probe
       tags:
       - Ops
-      description: No auth. 200 while the process is up; does not check dependencies.
+      description: No auth. In PostgreSQL mode a successful response confirms that the booking datastore was accessed.
       parameters:
       - name: x-request-id
         in: header

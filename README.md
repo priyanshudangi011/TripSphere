@@ -2,6 +2,8 @@
 
 TripSphere is a synthetic travel search, hotel inventory, and reservation platform for Orion LMS Project 11. Travelers can search stays, reserve dates, pay with a sandbox card, cancel, and see their itineraries. Property managers edit date-specific availability and rates. Support and platform administrators have separate API-authorized workspaces.
 
+[Open the temporary HTTPS evaluator demo](https://seasons-containing-conservation-katie.trycloudflare.com/).
+
 ## Run the evaluator stack
 
 Install Docker Desktop with Compose v2. From the repository root, run:

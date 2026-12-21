@@ -5,18 +5,20 @@ Runs captured on 2026-12-21 (IST). Local stack ran in Docker Desktop with Postgr
 | Check | Measured result |
 | --- | --- |
 | Vitest HTTP/API suite | 17 passed |
-| PostgreSQL capstone suite | 5 passed. Two independent Prisma API instances and PostgreSQL room-assignment constraints |
+| PostgreSQL capstone suite | 6 passed. Two traveler accounts across two independent Prisma API instances, PostgreSQL room-assignment constraints, idempotent provider feed and email-sandbox checks |
+| React Testing Library and Vitest | 2 component tests passed for validation and accessible tab selection |
 | Python Decimal pricing | 49 passed. One Starlette TestClient deprecation warning |
 | Python FastAPI search | 15 passed. One Starlette TestClient deprecation warning |
-| Chromium Playwright | 6 passed in 9.4 seconds. Desktop booking, failed payment retry, cancellation, four roles and mobile homepage |
-| Newman | 50 requests and 50 status assertions passed, including expected callback and state-transition rejection |
+| Chromium Playwright | 6 passed. Desktop booking, failed payment retry, cancellation, four roles and mobile homepage |
+| Newman | 53 requests and 53 status assertions passed, including expected callback and state-transition rejection |
 | Compose | Web, API, pricing, search, PostgreSQL, Redis and worker healthy. Migration and seed exited 0 |
-| Public HTTPS | Homepage and PostgreSQL API returned HTTP 200. Private traveler login worked. Default admin credentials returned 401 |
+| Public HTTPS | Homepage and PostgreSQL API returned HTTP 200. All four private evaluator roles logged in. Default admin credentials returned 401 |
 | Backup and restore | AES-GCM encrypted dump restored to a fresh database. Runtime record and physical assignment counts and checksums matched |
+| Process restart | 9 evaluator-created bookings survived actual API and worker replacement |
 
 The PostgreSQL run asserted one winner among ten attempts, nine HTTP 409 responses, overlap rejection by the database, successful adjacent stays, lazy expiry, unconfirmed failed payment, rejected payment mismatch, late callback refund deduplication, concurrent cancellation and payment, persistence across a newly created API instance, and idempotent outbox processing across worker instances.
 
-The [Chromium screenshots](evidence/screenshots) and [incident drill output](evidence/incident-drills.txt) are checked in. [Hosted CI history](https://github.com/priyanshudangi011/TripSphere/actions) records workflow outcomes.
+The [Chromium screenshots](evidence/screenshots), [incident drill output](evidence/incident-drills.txt), [Newman output](evidence/postman-run.txt), [restart verification](evidence/restart-verification.txt), [backup/restore verification](evidence/backup-restore.txt), and [search benchmark](evidence/search-benchmark.json) are checked in. The [hosted release verification](https://github.com/priyanshudangi011/TripSphere/actions/runs/50771984257) passed booking, both Python jobs, browser, dependency audit, and staging HTTPS smoke checks.
 
 ## Reproduce
 

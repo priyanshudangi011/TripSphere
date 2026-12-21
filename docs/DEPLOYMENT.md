@@ -22,4 +22,4 @@ Render offers free web and data services with idle, lifetime, and service-type r
 
 `scripts/verify-backup.mjs` takes a PostgreSQL custom dump, encrypts it with AES-256-GCM, validates it before restore, restores to a caller-supplied fresh database, and compares normalized record checksums. Supply a generated 32-byte backup key via `TRIPSPHERE_BACKUP_KEY` and keep the encrypted archive and key in private storage. The isolated capstone database restored successfully with matching data.
 
-Compose provides health checks and rotated container logs. The CI workflow offers a manual staging HTTPS smoke check through the `staging` environment when `STAGING_URL` has been configured. Cloud monitoring and a permanent release environment remain open.
+Compose provides health checks and rotated container logs. The GitHub `staging` environment is configured against the temporary evaluator endpoint. The [hosted staging workflow](https://github.com/priyanshudangi011/TripSphere/actions/runs/50771984257) verified the HTTPS homepage and PostgreSQL API. Cloud monitoring and a permanent production environment remain open.

@@ -1,61 +1,200 @@
 #!/usr/bin/env python3
-"""Generate docs/TripSphere_Submission_Priyanshu_Dangi.pdf (stdlib only).
+"""Generate the TripSphere evaluator report from captured Chromium evidence."""
 
-Contains only verified facts. Screenshots/live-URL sections are marked
-pending until a browser + hosting accounts are available — never fabricated.
-Run: python3 docs/generate_submission_pdf.py
-"""
-import os
+from pathlib import Path
+from xml.sax.saxutils import escape
 
-LINES = [
-    ("TripSphere - Submission", 20), ("Travel Search, Hotel Inventory & Reservation Platform", 13),
-    ("Developer: Priyanshu Dangi | Project 11, Orion LMS | 15 assessments, 1500 points", 11), ("", 11),
-    ("VERIFIED LOCALLY (2026-12-20)", 14),
-    ("- Next.js frontend: landing, search, property, checkout with hold countdown,", 11),
-    ("  traveler / property manager / support / admin workspaces; build passes, 9 routes 200.", 11),
-    ("- Express API /api/v1: auth, RBAC, holds, reservations, sandbox payment,", 11),
-    ("  cancellation/refund, manager/support/admin. Tests: 17/17 passed.", 11),
-    ("- Capstone: 10 concurrent holds for last room -> exactly 1 succeeds;", 11),
-    ("  half-open nights; expired holds release; late payment -> compensation refund.", 11),
-    ("- Python pricing (Decimal only): 49/49 pytest; benchmark median 26,452 quotes/sec.", 11),
-    ("- FastAPI search (explainable ranking): 15/15 pytest.", 11),
-    ("- Prisma schema 39 models; migration SQL with btree_gist exclusion constraint;", 11),
-    ("  idempotent seed 12 destinations / 40 synthetic properties.", 11),
-    ("- End-to-end flow verified live: login-search-quote-hold-reserve-pay-cancel.", 11), ("", 11),
-    ("AUTHORED, NOT YET EXECUTED (no Docker/GitHub/browser in build VM)", 14),
-    ("- Docker Compose stack, GitHub Actions CI, Playwright 4-role journeys.", 11),
-    ("- Prisma migrate/seed against live PostgreSQL.", 11), ("", 11),
-    ("PENDING USER ACCOUNTS (hosting cost so far: Rs 0)", 14),
-    ("- GitHub repo push: github.com/priyanshudangi011/tripsphere", 11),
-    ("- Permanent free deployment, HTTPS, backups (plan: docs/DEPLOYMENT.md).", 11),
-    ("- Screenshots: pending Chromium visual QA - not fabricated.", 11), ("", 11),
-    ("DEMO ACCOUNTS (synthetic, password Demo@1234)", 14),
-    ("traveler@ / manager@ / support@ / admin@tripsphere.demo", 11), ("", 11),
-    ("Full detail: README.md, ARCHITECTURE.md, docs/ASSESSMENT_TRACEABILITY_REPORT.md,", 11),
-    ("docs/TEST_RESULTS.md, docs/openapi.yaml, Postman collection.", 11),
-    ("All inventory/reviews/payments are synthetic demo data.", 11),
-]
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_LEFT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen.canvas import Canvas
+from reportlab.platypus import Paragraph
 
-def esc(s): return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+DOCS = Path(__file__).resolve().parent
+SCREENSHOTS = DOCS / "evidence" / "screenshots"
+OUTPUT = DOCS / "TripSphere_Submission_Priyanshu_Dangi.pdf"
+REPO = "https://github.com/priyanshudangi011/TripSphere"
+DEMO = "https://seasons-containing-conservation-katie.trycloudflare.com"
+WIDTH, HEIGHT = A4
+LEFT, RIGHT = 46, WIDTH - 46
+NAVY = colors.HexColor("#112944")
+TEAL = colors.HexColor("#08738C")
+MUTED = colors.HexColor("#476078")
+RULE = colors.HexColor("#DDE7ED")
+SURFACE = colors.HexColor("#F0F6F8")
+BODY = ParagraphStyle("body", fontName="Helvetica", fontSize=10.5, leading=15, textColor=NAVY, alignment=TA_LEFT)
+SMALL = ParagraphStyle("small", parent=BODY, fontSize=9, leading=12, textColor=MUTED)
 
-def build(path):
-    content, y = [], 800
-    for text, size in LINES:
-        if text: content.append(f"BT /F1 {size} Tf 50 {y} Td ({esc(text)}) Tj ET")
-        y -= size + 8
-    stream = "\n".join(content).encode()
-    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-            b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
-            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
-    out, offsets = bytearray(b"%PDF-1.4\n"), []
-    for i, o in enumerate(objs, 1):
-        offsets.append(len(out)); out += f"{i} 0 obj\n".encode() + o + b"\nendobj\n"
-    xref = len(out)
-    out += f"xref\n0 {len(objs)+1}\n0000000000 65535 f \n".encode()
-    for off in offsets: out += f"{off:010d} 00000 n \n".encode()
-    out += f"trailer << /Size {len(objs)+1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
-    open(path, "wb").write(out); print("wrote", path, len(out), "bytes")
+
+def paragraph(pdf, text, y, style=BODY, x=LEFT, width=RIGHT - LEFT):
+    block = Paragraph(text, style)
+    _, height = block.wrap(width, HEIGHT)
+    block.drawOn(pdf, x, y - height)
+    return y - height
+
+
+def page(pdf, title, intro):
+    pdf.setFillColor(TEAL)
+    pdf.setFont("Helvetica-Bold", 9)
+    pdf.drawString(LEFT, HEIGHT - 42, "TRIPSPHERE  /  ORION LMS PROJECT 11")
+    pdf.setStrokeColor(RULE)
+    pdf.line(LEFT, HEIGHT - 54, RIGHT, HEIGHT - 54)
+    pdf.setFillColor(NAVY)
+    pdf.setFont("Helvetica-Bold", 25)
+    pdf.drawString(LEFT, HEIGHT - 92, title)
+    return paragraph(pdf, escape(intro), HEIGHT - 108)
+
+
+def footer(pdf):
+    pdf.setStrokeColor(RULE)
+    pdf.line(LEFT, 49, RIGHT, 49)
+    pdf.setFillColor(MUTED)
+    pdf.setFont("Helvetica", 8)
+    pdf.drawString(LEFT, 33, "Priyanshu Dangi  /  Evaluation evidence  /  21 December 2026")
+    pdf.drawRightString(RIGHT, 33, str(pdf.getPageNumber()))
+    pdf.showPage()
+
+
+def subheading(pdf, title, y):
+    pdf.setFont("Helvetica-Bold", 13)
+    pdf.setFillColor(TEAL)
+    pdf.drawString(LEFT, y - 13, title)
+    return y - 24
+
+
+def link(pdf, title, href, y):
+    return paragraph(pdf, f'<link href="{escape(href)}" color="#08738C"><u>{escape(title)}</u></link>', y) - 6
+
+
+def screenshot(pdf, file, title, caption, y, max_height=255):
+    target = SCREENSHOTS / file
+    source = ImageReader(str(target))
+    image_width, image_height = source.getSize()
+    factor = min((RIGHT - LEFT) / image_width, max_height / image_height)
+    width, height = image_width * factor, image_height * factor
+    y = subheading(pdf, title, y)
+    pdf.drawImage(source, LEFT, y - height, width=width, height=height)
+    pdf.setStrokeColor(RULE)
+    pdf.rect(LEFT, y - height, width, height, stroke=1, fill=0)
+    return paragraph(pdf, escape(caption), y - height - 8, SMALL) - 17
+
+
+def result_rows(pdf, rows, y):
+    for name, evidence in rows:
+        bottom = y - 34
+        pdf.setFillColor(SURFACE)
+        pdf.roundRect(LEFT, bottom, RIGHT - LEFT, 30, 4, fill=1, stroke=0)
+        paragraph(pdf, f"<b>{escape(name)}</b>", y - 10, SMALL, LEFT + 10, 155)
+        paragraph(pdf, escape(evidence), y - 10, SMALL, LEFT + 169, RIGHT - LEFT - 178)
+        y = bottom - 4
+    return y
+
+
+def architecture(pdf, y):
+    labels = [("Browser", "HTTPS"), ("Next.js", "Web and API proxy"), ("Express", "Booking rules"), ("PostgreSQL", "Persistent state")]
+    step, box_width, box_height = 130, 113, 53
+    for i, (title, subtitle) in enumerate(labels):
+        x = LEFT + i * step
+        pdf.setFillColor(SURFACE)
+        pdf.roundRect(x, y - box_height, box_width, box_height, 6, fill=1, stroke=0)
+        paragraph(pdf, f"<b>{title}</b><br/>{subtitle}", y - 12, BODY, x + 10, box_width - 15)
+        if i < len(labels) - 1:
+            center = y - box_height / 2
+            tip = x + step - 3
+            pdf.setStrokeColor(TEAL)
+            pdf.line(x + box_width + 2, center, tip, center)
+            pdf.line(tip, center, tip - 4, center + 3)
+            pdf.line(tip, center, tip - 4, center - 3)
+    return y - box_height - 16
+
+
+def build():
+    pdf = Canvas(str(OUTPUT), pagesize=A4, pageCompression=1)
+    pdf.setTitle("TripSphere | Orion LMS Submission")
+    pdf.setAuthor("Priyanshu Dangi")
+
+    y = page(pdf, "TripSphere submission", "Travel Search, Hotel Inventory & Reservation Platform. Handbook v1.0, Project 11.")
+    y = subheading(pdf, "Evaluator links", y - 24)
+    y = link(pdf, "Open the temporary HTTPS demo", DEMO, y)
+    y = link(pdf, "Verify the public API health endpoint", DEMO + "/api/v1/health", y)
+    y = link(pdf, "GitHub repository and commit history", REPO, y)
+    y = link(pdf, "Passing GitHub Actions and staging smoke checks", REPO + "/actions/runs/50771984257", y)
+    y = link(pdf, "OpenAPI and Postman collection", REPO + "/tree/main/docs", y)
+    y = paragraph(pdf, "The public demo uses private evaluator credentials, synthetic properties and sandbox payments. "
+                     "The HTTPS address depends on the local host and tunnel remaining available.", y - 4)
+    y = subheading(pdf, "Verification and operating evidence", y - 20)
+    y = result_rows(pdf, [
+        ("HTTP and PostgreSQL", "17 API tests and 6 PostgreSQL capstone tests passed."),
+        ("Python services", "49 pricing and 15 search tests passed."),
+        ("Frontend verification", "2 component tests and 6 Chromium journeys passed."),
+        ("Newman", "53 requests and 53 assertions passed."),
+        ("Backup and restore", "Encrypted archive restored. Data checksums matched."),
+    ], y)
+    y = subheading(pdf, "Completion boundaries", y - 10)
+    paragraph(pdf, "Permanent zero-cost hosting and managed monitoring remain open. Email, hotel inventory "
+                   "provider data, and map coordinates are synthetic. The source repository records the status "
+                   "of every assessment and the remaining review and dependency-audit work.", y)
+    footer(pdf)
+
+    y = page(pdf, "Architecture and capstone", "Inventory, holds, payment state and outbox events share a PostgreSQL transaction.")
+    y = architecture(pdf, y - 20)
+    y = paragraph(pdf, "Express sends authoritative nightly rates and occupancy to Decimal pricing, supplies live "
+                       "availability to FastAPI ranking and receives signed sandbox callbacks. A BullMQ worker "
+                       "reads pending outbox events from the same PostgreSQL database.", y) - 16
+    y = subheading(pdf, "Evidence captured against real PostgreSQL", y)
+    y = result_rows(pdf, [
+        ("Last-room race", "10 requests across 2 travelers. One hold, nine rejected."),
+        ("Date allocations", "Database rejected overlap. Adjacent stays succeeded."),
+        ("Hold expiry", "Inventory returned even with the worker unavailable."),
+        ("Payment verification", "Failed payment stayed unconfirmed. Mismatch returned 409."),
+        ("Late callback", "Concurrent delivery recorded one compensation refund."),
+        ("Cancellation failure", "Database write failure rolled back. Retry refunded once."),
+        ("Worker interruption", "Pending event delivered once after worker restart."),
+        ("Timezone boundary", "Local day cutoff and DST conversion assertions passed."),
+    ], y)
+    y = subheading(pdf, "Persistence trade-off", y - 10)
+    paragraph(pdf, "The runtime stores domain records by collection and entity key, with relational physical-room "
+                   "assignments protected by a PostgreSQL exclusion constraint. A shared advisory lock serializes "
+                   "multi-entity changes for the evaluator workload. The original normalized schema remains in "
+                   "source control alongside the runtime migration.", y)
+    footer(pdf)
+
+    screens = [
+        ("Browse and shortlist", "Destination, date and property selection in Chromium.", [
+            ("01-home.png", "Homepage", "Destination search, interactive dates and traveler/room counts."),
+            ("02-search.png", "Search results", "Goa inventory, filters and compare controls."),
+        ]),
+        ("Select and hold a stay", "Property details and the server-managed hold.", [
+            ("03-property.png", "Property details", "Illustrative photography, gallery, room options and booking access."),
+            ("04-hold.png", "Sandbox checkout", "Server hold countdown and authoritative price breakdown."),
+        ]),
+        ("Traveler workspace", "Successful retry after simulated payment failure and the persisted itinerary.", [
+            ("05-confirmation.png", "Confirmed reservation", "Reference, stay dates and sandbox amount paid."),
+            ("06-traveler.png", "My trips", "Traveler-owned reservations with details and cancellation actions."),
+        ]),
+        ("Property manager workspace", "Assigned property bookings and date-specific inventory controls.", [
+            ("08-manager.png", "Manager overview", "Booking metrics, revenue and occupancy figures."),
+            ("09-inventory.png", "Inventory calendar", "Editable date cells with actual availability and nightly rates."),
+        ]),
+        ("Support and administration", "Distinct roles authenticated against the live booking API.", [
+            ("10-support.png", "Support console", "Reference lookup and server-masked traveler contact information."),
+            ("11-admin.png", "Platform administrator", "Platform view leading to user and property approval controls."),
+        ]),
+    ]
+    for title, intro, images in screens:
+        y = page(pdf, title, intro) - 19
+        for file, image_title, caption in images:
+            y = screenshot(pdf, file, image_title, caption, y)
+        footer(pdf)
+
+    y = page(pdf, "Mobile homepage", "Chromium 390 px viewport. The browser test checked for horizontal overflow.")
+    screenshot(pdf, "07-mobile-home.png", "Mobile search", "Responsive navigation, hero and date-search controls.", y - 18, 525)
+    footer(pdf)
+    pdf.save()
+    print(f"Wrote {OUTPUT.name} with 8 pages")
+
 
 if __name__ == "__main__":
-    build(os.path.join(os.path.dirname(os.path.abspath(__file__)), "TripSphere_Submission_Priyanshu_Dangi.pdf"))
+    build()

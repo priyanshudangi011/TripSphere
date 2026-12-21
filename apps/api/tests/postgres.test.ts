@@ -17,6 +17,7 @@ describe.skipIf(!url)("PostgreSQL booking capstone", () => {
   let api: request.Agent;
   let replica: request.Agent;
   let traveler: string;
+  let alternateTraveler: string;
   let manager: string;
 
   function connect() {
@@ -30,8 +31,8 @@ describe.skipIf(!url)("PostgreSQL booking capstone", () => {
   }
   const day = (offset: number) => addDays(start, offset);
   const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
-  function hold(checkIn: string, checkOut: string, client = api) {
-    return client.post("/api/v1/holds").set(auth(traveler)).send({
+  function hold(checkIn: string, checkOut: string, client = api, token = traveler) {
+    return client.post("/api/v1/holds").set(auth(token)).send({
       propertyId, roomTypeId, checkIn, checkOut, guests: 2, rooms: 1,
     });
   }
@@ -61,7 +62,14 @@ describe.skipIf(!url)("PostgreSQL booking capstone", () => {
     replica = connect().client;
     await primary.database.seed();
     await primary.database.seed();
+    await primary.database.run(async (store) => {
+      const original = store.users.get("user-1")!;
+      store.users.set("user-capstone-alt", {
+        ...original, id: "user-capstone-alt", email: "capstone-alt@example.invalid", name: "Second Synthetic Traveler",
+      });
+    });
     traveler = await login("traveler@tripsphere.demo");
+    alternateTraveler = await login("capstone-alt@example.invalid");
     manager = await login("manager@tripsphere.demo");
   }, 30_000);
   afterAll(async () => {
@@ -72,7 +80,7 @@ describe.skipIf(!url)("PostgreSQL booking capstone", () => {
   it("allows one last-room hold across ten requests handled by two API instances", async () => {
     for (let i = 0; i < 4; i++) await setAvailable(i, 1);
     const results = await Promise.all(Array.from({ length: 10 }, (_, i) =>
-      hold(day(0), day(2), i % 2 ? replica : api)));
+      hold(day(0), day(2), i % 2 ? replica : api, i % 2 ? alternateTraveler : traveler)));
     expect(results.map((result) => result.status).sort()).toEqual([201, ...Array(9).fill(409)]);
     const winner = results.find((result) => result.status === 201)!.body.data.id;
     const slot = await prisma.bookingRoomAssignment.findFirstOrThrow({ where: { bookingKey: winner } });

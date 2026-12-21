@@ -40,4 +40,4 @@ The advisory lock serializes all runtime business requests. This makes cross-ent
 
 ## External services
 
-Payments and refunds use synthetic provider references and a signed sandbox callback. Search uses PostgreSQL-backed API payloads for ranked booking results. The search service's standalone synthetic catalog remains for development. The map illustration and catalog inventory are synthetic. External email/geocoding and hotel-provider reconciliation require additional provider configuration and evidence.
+Payments and refunds use synthetic provider references and a signed sandbox callback. Search uses PostgreSQL-backed API payloads for booking and budget recommendations. The search service's standalone synthetic catalog remains for development. The outbox writes notifications and an administrator-only email sandbox inbox in the same transaction. The mock hotel feed applies a revision once and reconciles sellable inventory without invalidating existing allocations. Map coordinates are illustrative. Live geocoding, external email delivery and real hotel-provider accounts remain open.

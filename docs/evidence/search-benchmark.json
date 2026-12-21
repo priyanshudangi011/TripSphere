@@ -1,0 +1,41 @@
+{
+  "candidates": 40,
+  "queriesPerRun": 3000,
+  "runs": 5,
+  "medianQueriesPerSecond": 2302.7,
+  "topResult": {
+    "id": "prop-34",
+    "name": "Tapovan Yoga Hostel",
+    "destinationId": "dest-rishikesh",
+    "destinationName": "Rishikesh",
+    "type": "hostel",
+    "stars": 2,
+    "rating": 4.4,
+    "reviewCount": 480,
+    "pricePerNightInr": 900,
+    "amenities": [
+      "wifi",
+      "cafe",
+      "yoga"
+    ],
+    "maxGuests": 2,
+    "totalRooms": 20,
+    "availableRooms": 12,
+    "occupancyRate": 0.4,
+    "popularity": 72,
+    "cancellationPolicy": "moderate",
+    "score": 0.779,
+    "scoreComponents": {
+      "price": 0.9915,
+      "rating": 0.88,
+      "popularity": 0.72,
+      "amenities": 0.0,
+      "availability": 0.6
+    },
+    "reasons": [
+      "Good value at INR 900/night",
+      "Well rated 4.4/5 from 480 reviews",
+      "12 rooms available"
+    ]
+  }
+}
