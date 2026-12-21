@@ -173,7 +173,7 @@ export interface SearchFilters {
   q?: string; destination?: string; minPrice?: number; maxPrice?: number; type?: string;
   amenities?: string[]; stars?: number; minRating?: number; cancellation?: string; sort?: string;
 }
-export function filterProperties(list: Property[], f: SearchFilters): Property[] {
+export function filterProperties(list: Property[], f: SearchFilters, preserveOrder = false): Property[] {
   let out = list.filter((p) => {
     if (f.destination && p.destinationId !== f.destination && p.city.toLowerCase() !== f.destination.toLowerCase()) return false;
     if (f.q && !`${p.name} ${p.city} ${p.type}`.toLowerCase().includes(f.q.toLowerCase())) return false;
@@ -186,6 +186,7 @@ export function filterProperties(list: Property[], f: SearchFilters): Property[]
     if (f.amenities?.length && !f.amenities.every((a) => p.amenities.includes(a))) return false;
     return true;
   });
+  if (preserveOrder) return out;
   if (f.sort === 'price_asc') out = [...out].sort((a, b) => a.price - b.price);
   else if (f.sort === 'price_desc') out = [...out].sort((a, b) => b.price - a.price);
   else if (f.sort === 'rating') out = [...out].sort((a, b) => b.rating - a.rating);

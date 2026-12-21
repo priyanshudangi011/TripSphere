@@ -29,20 +29,22 @@ test('search, price, hold, payment retry, itinerary and cancellation use the liv
   await capture(page, '04-hold');
   await page.getByRole('radio', { name: /simulate failure/i }).check();
   await page.getByRole('button', { name: /^Pay .*sandbox/ }).click();
-  await expect(page.getByRole('alert')).toContainText('Sandbox payment declined');
+  await expect(page.getByRole('alert').filter({ hasText: 'Sandbox payment declined' })).toBeVisible();
   await page.getByRole('radio', { name: /simulate success/i }).check();
   await page.getByRole('button', { name: /^Pay .*sandbox/ }).click();
   await expect(page.getByRole('heading', { name: 'Booking confirmed!' })).toBeVisible();
   await capture(page, '05-confirmation');
   const reference = await page.getByText(/^TS[0-9]{6}$/).innerText();
   await page.getByRole('link', { name: 'View my trips' }).click();
-  const trip = page.locator('div.rounded-3xl').filter({ has: page.getByText(reference, { exact: true }) }).filter({ has: page.getByRole('button', { name: 'Cancel booking', exact: true }) }).last();
+  const trip = page.locator('section').filter({ has: page.getByText(reference, { exact: true }) })
+    .filter({ has: page.getByRole('button', { name: 'Cancel booking', exact: true }) }).last();
   await expect(trip).toBeVisible();
   await capture(page, '06-traveler');
   await trip.getByRole('button', { name: 'Cancel booking', exact: true }).click();
   const cancellation = page.waitForResponse((r) => /\/reservations\/[^/]+\/cancel$/.test(r.url()) && r.request().method() === 'POST');
   await page.getByRole('dialog').getByRole('button', { name: 'Yes, cancel & refund' }).click();
   expect((await cancellation).ok()).toBe(true);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 test('mobile homepage maintains a usable viewport', async ({ page }) => {

@@ -4,10 +4,12 @@ info:
   version: 1.0.0
   description: 'Travel search, hotel inventory & reservation platform (Project 11). Source of truth: CONTRACT.md. Envelope:
     {success,data,meta?} | {success:false,error:{code,message},meta:{requestId}}; x-request-id echoed. Dates YYYY-MM-DD property-local,
-    nights half-open [checkIn, checkOut), timestamps UTC ISO, currency INR. Idempotency-Key required on POST /holds, /reservations,
-    /payments, /reservations/{id}/cancel, /refunds (and support refund-request). Bearer JWT access token; scopes below name
+    nights half-open [checkIn, checkOut), timestamps UTC ISO, currency INR. Send an Idempotency-Key on retryable booking writes.
+    Bearer JWT access token; scopes below name
     the roles allowed per operation.'
 servers:
+- url: http://localhost:3100/api/v1
+  description: Local same-origin web proxy
 - url: http://localhost:4100/api/v1
   description: Local (CONTRACT.md)
 tags:

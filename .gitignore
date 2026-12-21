@@ -30,6 +30,7 @@ venv/
 pgdata/
 redisdata/
 dump.rdb
+artifacts/private/
 
 # Test artifacts
 test-results/

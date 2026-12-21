@@ -40,7 +40,7 @@ function SearchInner() {
   });
   const all = query.data?.data ?? [];
   const stayParams = new URLSearchParams({ checkIn, checkOut, guests: String(guests), rooms: String(rooms) });
-  const results = useMemo(() => filterProperties(all, filters), [all, q, destination, minPrice, maxPrice, type, amenities, stars, minRating, cancellation, sort]); // eslint-disable-line
+  const results = useMemo(() => filterProperties(all, filters, query.data?.fromApi), [all, q, destination, minPrice, maxPrice, type, amenities, stars, minRating, cancellation, sort, query.data?.fromApi]); // eslint-disable-line
   const pages = Math.max(1, Math.ceil(results.length / PAGE_SIZE));
   const pageItems = results.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const resetPage = <T,>(fn: (v: T) => void) => (v: T) => { fn(v); setPage(1); };

@@ -53,7 +53,13 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const value = useMemo<AppCtx>(() => ({
     auth,
     signIn: (a) => { persistAuth(a); setAuthState(a); },
-    signOut: () => { void mutate('/auth/logout', { method: 'POST', body: '{}' }); persistAuth(null); setAuthState(null); toast('Signed out. See you soon!', 'info'); },
+    signOut: () => {
+      if (auth && !auth.demo) void mutate('/auth/logout', { method: 'POST', body: JSON.stringify({ refreshToken: auth.refreshToken }) });
+      persistAuth(null);
+      setAuthState(null);
+      qc.clear();
+      toast('Signed out. See you soon!', 'info');
+    },
     theme,
     toggleTheme: () => setTheme((t) => { const next = t === 'dark' ? 'light' : 'dark'; document.documentElement.classList.toggle('dark', next === 'dark'); save('ts_theme', next); return next; }),
     demoMode, toast, wishlist,
@@ -64,7 +70,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       toast(w.includes(id) ? 'Removed from wishlist' : 'Saved to wishlist', 'info');
       return next;
     }),
-  }), [auth, theme, demoMode, toast, wishlist]);
+  }), [auth, theme, demoMode, toast, wishlist, qc]);
 
   return (
     <QueryClientProvider client={qc}>

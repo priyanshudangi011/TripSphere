@@ -1,35 +1,37 @@
-# TripSphere — Test Results (actual runs only)
+﻿# Test results
 
-Environment: Linux VM, Node v24.22.1, npm 10.9.4, Python 3.12.3, no Docker/PostgreSQL/Redis.
-Date: 2026-12-20 (IST). Ports: web 3100, api 4100, pricing 5401, search 5402.
+Runs captured on 2026-12-21 (IST). Local stack ran in Docker Desktop with PostgreSQL 16, Redis 7, Node 22, and Python 3.12. The local Chromium journeys used the full stack through the same-origin Next.js proxy.
 
-| Suite | Command | Result |
-|---|---|---|
-| API (Vitest+Supertest) | `cd apps/api && npm test` | **17 passed, 0 failed** (1 file, 7.36s) — re-run by coordinator |
-| Pricing (pytest) | `cd services/pricing && .venv/bin/python -m pytest -q` | **49 passed**, 1 warning, 0.75s — re-run by coordinator |
-| Search (pytest) | `cd services/search && .venv/bin/python -m pytest -q` | **15 passed**, 1 warning, 0.62s — re-run by coordinator |
-| Web build | `cd apps/web && npm run build` | Passed (Next.js 15.5, type-check incl., 9 routes, First Load 136–253 kB) |
-| API/shared typecheck+build | `npm run typecheck && npm run build` (both packages) | Passed |
-| End-to-end API flow | login→search→property→quote→hold→reservation→sandbox payment→mine→cancel + 4 role logins, live servers | All 200/201; see `docs/evidence/integration-run.txt` |
-| Web smoke | `curl localhost:3100/` and `/login` (prod server, API also running) | 200 / 200 (builder B verified all 9 routes 200) |
-| Pricing/search health | `curl localhost:5401/health`, `:5402/health` | 200 both |
-| Pricing benchmark | `services/pricing/bench.py` (5×20,000 4-night quotes) | median **26,452 quotes/sec**, best 26,704.5 (`bench_results.json`) |
-| OpenAPI/Postman/compose/CI YAML+JSON | Python `yaml.safe_load` / `json.load` | Parse OK (43 paths/46 ops; 50 Postman requests) |
+| Check | Measured result |
+| --- | --- |
+| Vitest HTTP/API suite | 17 passed |
+| PostgreSQL capstone suite | 5 passed. Two independent Prisma API instances and PostgreSQL room-assignment constraints |
+| Python Decimal pricing | 49 passed. One Starlette TestClient deprecation warning |
+| Python FastAPI search | 15 passed. One Starlette TestClient deprecation warning |
+| Chromium Playwright | 6 passed in 9.4 seconds. Desktop booking, failed payment retry, cancellation, four roles and mobile homepage |
+| Newman | 50 requests and 50 status assertions passed, including expected callback and state-transition rejection |
+| Compose | Web, API, pricing, search, PostgreSQL, Redis and worker healthy. Migration and seed exited 0 |
+| Public HTTPS | Homepage and PostgreSQL API returned HTTP 200. Private traveler login worked. Default admin credentials returned 401 |
+| Backup and restore | AES-GCM encrypted dump restored to a fresh database. Runtime record and physical assignment counts and checksums matched |
 
-## Capstone invariants (API test suite, demo-data mode)
-- 10 concurrent holds for last room → exactly 1 succeeds, 9×409. ✅
-- Overlapping stays rejected; adjacent (checkout=next checkin) stays allowed; checkout night free. ✅
-- Expired hold releases inventory (lazy expiry, no worker needed); expired-hold confirmation rejected. ✅
-- Payment failure → reservation not confirmed, retry succeeds. ✅
-- Duplicate payment + duplicate webhook (eventId) + bad HMAC signature (401) handled. ✅
-- Payment after hold expiry → compensation refund, reservation EXPIRED, inventory restored. ✅
-- Cancellation restores inventory; refund replay idempotent; invalid state transitions 409. ✅
-- RBAC, property-level authorization, booking ownership, support PII masking. ✅
-- Paise-exact quote asserted (₹22,744.80). ✅
+The PostgreSQL run asserted one winner among ten attempts, nine HTTP 409 responses, overlap rejection by the database, successful adjacent stays, lazy expiry, unconfirmed failed payment, rejected payment mismatch, late callback refund deduplication, concurrent cancellation and payment, persistence across a newly created API instance, and idempotent outbox processing across worker instances.
 
-## Not executed (honest)
-- Playwright E2E (`tests/e2e/` authored, browsers not downloaded/run).
-- Docker Compose up / image builds (no Docker in VM).
-- GitHub Actions hosted CI (no GitHub auth/push yet).
-- Prisma migrate/seed against live PostgreSQL (no Postgres in VM; `prisma validate` engine download failed with network reset during build).
-- Screenshots/visual QA in Chromium (no browser in this environment).
+The [Chromium screenshots](evidence/screenshots) and [incident drill output](evidence/incident-drills.txt) are checked in. [Hosted CI history](https://github.com/priyanshudangi011/TripSphere/actions) records workflow outcomes.
+
+## Reproduce
+
+```sh
+docker compose up --build -d --wait
+npm ci --prefix tests
+cd tests
+npx playwright install chromium
+npm run test:e2e
+```
+
+For PostgreSQL tests provision a fresh database, apply both Prisma migrations and set `TRIPSPHERE_TEST_DATABASE_URL` to that database. Run the API suite with `npm test --prefix apps/api`. Do not point these tests at a shared evaluator database.
+
+```sh
+npx --yes newman run docs/TripSphere.postman_collection.json --env-var baseUrl=http://127.0.0.1:3100/api/v1
+```
+
+The original 2026-12-20 demo-mode HTTP smoke trace remains in [integration-run.txt](evidence/integration-run.txt).
